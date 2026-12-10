@@ -1,0 +1,32 @@
+// FallNight playtest: per-player match state. TeamId is there from day one so squads can come later.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/PlayerState.h"
+#include "FNPlayerState.generated.h"
+
+UCLASS()
+class FALLNIGHT_API AFNPlayerState : public APlayerState
+{
+	GENERATED_BODY()
+
+public:
+	/** Solo: every player gets their own team. Squads: shared id. */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Match") int32 TeamId = INDEX_NONE;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Match") int32 Kills = 0;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Match") int32 DamageDealt = 0;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Match") bool bAlive = false;
+	/** 1 = winner. 0 while the match is running. */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Match") int32 Placement = 0;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Match") FString KilledBy;
+	/** Resurgence: server time when this player comes back (0 = not waiting). */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Match") float RespawnAtServerTime = 0.f;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Match") int32 Deaths = 0;
+
+	/** Server only. */
+	void ResetForMatch(bool bInMatch);
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void CopyProperties(APlayerState* PlayerState) override;
+};

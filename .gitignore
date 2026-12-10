@@ -1,0 +1,47 @@
+﻿# Unreal Engine generated files
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+
+# IDE files
+.vs/
+.idea/
+.vscode/
+
+# Visual Studio
+*.sln
+*.VC.db
+*.VC.opendb
+
+# Temporary and backup files
+*.tmp
+*.bak
+*.bak-*
+*.bak_*
+*.log
+
+# Operating system
+Thumbs.db
+.DS_Store
+
+# Backup files
+*.bak
+*.bak-*
+*.bak_*
+
+# Generated IDE solution files
+*.sln
+*.slnx
+
+# Temporary files
+*.tmp
+*.log
+
+# Personal development tools
+.mcp.json
+.ai-game-dev/
+CLAUDE.md
+.vsconfig
+SourceAssets/
+Plugins/UnrealMCP/

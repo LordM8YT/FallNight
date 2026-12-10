@@ -1,0 +1,147 @@
+// FallNight playtest: Battle Royale controller. Spectating, hit markers, host commands, feedback link.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "FNPlaytestPlayerController.h"
+#include "FNBRPlayerController.generated.h"
+
+struct FFNDamageNumber
+{
+	float Value = 0.f;
+	bool bHeadshot = false;
+	float Time = 0.f;
+};
+
+class UFNMainMenuWidget;
+class UFNPauseMenuWidget;
+class UAudioComponent;
+class ACameraActor;
+
+UCLASS()
+class FALLNIGHT_API AFNBRPlayerController : public AFNPlaytestPlayerController
+{
+	GENERATED_BODY()
+
+public:
+	AFNBRPlayerController();
+
+	static constexpr const TCHAR* DiscordUrl = TEXT("https://discord.gg/FFrk7wfbHq");
+
+	/** Server: who this (dead or late) player watches. */
+	void SetSpectateTarget(APawn* Target);
+	APawn* GetSpectateTarget() const { return SpectateTarget; }
+
+	UFUNCTION(Client, Unreliable)
+	void ClientHitConfirm(bool bHeadshot, bool bKilled, float Damage);
+
+	// Hit marker state for the HUD (local).
+	float LastHitTime = -100.f;
+	bool bLastHitHead = false;
+	bool bLastHitKill = false;
+	float LastDeathTime = -100.f;
+	/** Where the last damage you took came from (for the HUD indicator). */
+	FVector LastDamageFrom = FVector::ZeroVector;
+	float LastDamageTime = -100.f;
+	TArray<FFNDamageNumber> DamageNumbers;
+
+	UFUNCTION(Client, Unreliable)
+	void ClientTookDamage(FVector_NetQuantize From, float Damage);
+
+	/** Host only: start the countdown now (5 s). */
+	UFUNCTION(Exec) void FNStart();
+	/** Host only: end the running match. */
+	UFUNCTION(Exec) void FNEnd();
+	/** Host only: players needed before the countdown starts. */
+	UFUNCTION(Exec) void FNMinPlayers(int32 Count);
+	/** Host only: 1 = Gjenoppstand (respawn), 0 = classic BR. */
+	UFUNCTION(Exec) void FNRespawn(int32 bOn);
+
+	/** Test: aim at the nearest other player and fire once. */
+	UFUNCTION(Exec) void FNDebugFire();
+	/** Test: pick up the nearest pickup (teleports there on the server). */
+	UFUNCTION(Exec) void FNDebugPickup();
+	/** Test: write the match, player and inventory state to the log. */
+	UFUNCTION(Exec) void FNDebugDump();
+	/** Host test: make the zone start shrinking now and finish in 5 s. */
+	UFUNCTION(Exec) void FNDebugZoneNow();
+	/** Test: give a weapon by id (Pistol, SMG, Rifle, Shotgun, Sniper) and make it active. */
+	UFUNCTION(Exec) void FNDebugGive(FName WeaponId);
+	/** Big map (M) is open; read by the HUD. */
+	bool bBigMapOpen = false;
+	/** Toggle the big map (same as M). */
+	UFUNCTION(Exec) void FNMap();
+	/** Test: aim (0/1) and crouch (0/1), like holding the keys. */
+	UFUNCTION(Exec) void FNDebugPose(int32 bAim, int32 bCrouch);
+	/** Test camera: watch the nearest other player from a fixed angle around them (degrees from their facing), distance and height. Dist 0 = back to own view. */
+	UFUNCTION(Exec) void FNDebugWatch(float AngleDeg, float Dist, float Height);
+	UPROPERTY(Transient) TObjectPtr<class ACameraActor> WatchCamera;
+	/** Test: right-hand grip for a weapon (location x y z, rotation pitch yaw roll in hand_r space). Local only. */
+	UFUNCTION(Exec) void FNGrip(FName WeaponId, float X, float Y, float Z, float Pitch, float Yaw, float Roll);
+	/** Test: left wrist target for a weapon, in weapon space. Local only. */
+	UFUNCTION(Exec) void FNLeftGrip(FName WeaponId, float X, float Y, float Z);
+	/** Test: log the hand bones in weapon space. */
+	UFUNCTION(Exec) void FNHandDump();
+
+	virtual void SetupInputComponent() override;
+	virtual void PlayerTick(float DeltaTime) override;
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
+	// Menus (local only).
+	bool IsInMainMenu() const { return MainMenu != nullptr; }
+	bool IsPauseMenuOpen() const { return PauseMenu != nullptr; }
+	void SetPauseMenuOpen(bool bOpen);
+	/** Main menu: start a listen server on Sildholmen (direct IP). */
+	void HostDirectMatch();
+	/** Leave the match (or stop hosting) and go back to the main menu. */
+	void LeaveMatch();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+protected:
+	UPROPERTY(Replicated) TObjectPtr<APawn> SpectateTarget;
+
+	void OnSpectateNext();
+	void OnSpectatePrevious();
+	void OnOpenDiscord();
+
+	UFUNCTION(Server, Reliable) void ServerSpectateCycle(bool bNext);
+	UFUNCTION(Server, Reliable) void ServerDebugPickup();
+	UFUNCTION(Server, Reliable) void ServerDebugGive(FName WeaponId);
+public:
+	/** Automated test: run a test command on the owning client ("dump", "fire"). */
+	UFUNCTION(Client, Reliable) void ClientDebugCommand(const FString& Command);
+	void DebugPickupOnServer();
+protected:
+
+	bool bHadPawn = false;
+
+	bool ShouldShowMainMenu() const;
+	void OpenMainMenu();
+	void OnEscape();
+	void OnToggleControlsHint();
+	void OnToggleBigMap();
+	void UpdateMenuCamera(float DeltaTime);
+	void UpdateLoopVolumes();
+	/** Storm hum while the local player is outside the safe zone (fades in and out). */
+	void UpdateZoneAudio(float DeltaTime);
+	// Sea loop gets louder near the water; gulls call near the coast. Both from cheap radial traces every half second.
+	void UpdateCoast();
+	void RestoreGameInput();
+
+	UPROPERTY() TObjectPtr<UFNMainMenuWidget> MainMenu;
+	UPROPERTY() TObjectPtr<UFNPauseMenuWidget> PauseMenu;
+	UPROPERTY() TObjectPtr<ACameraActor> MenuCamera;
+	UPROPERTY() TObjectPtr<UAudioComponent> SeaLoop;
+	UPROPERTY() TObjectPtr<UAudioComponent> WindLoop;
+	UPROPERTY() TObjectPtr<UAudioComponent> MusicLoop;
+	UPROPERTY() TObjectPtr<UAudioComponent> ZoneLoop;
+	float ZoneLoopVolume = 0.f;
+	float MenuOrbitDeg = 0.f;
+	float NextVolumeUpdate = 0.f;
+	float NextCoastCheck = 0.f;
+	float CoastFactor = 0.6f;
+	float NextGull = 10.f;
+	FTimerHandle WalkTimer;
+	float WalkUntil = 0.f;
+};
