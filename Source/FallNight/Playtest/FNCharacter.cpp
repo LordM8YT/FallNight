@@ -14,6 +14,7 @@
 #include "FNInventoryComponent.h"
 #include "FNMovementComponent.h"
 #include "FNPickup.h"
+#include "FNLootChest.h"
 #include "FNTracer.h"
 #include "FNPlayerState.h"
 #include "Animation/AnimInstance.h"
@@ -386,7 +387,11 @@ void AFNCharacter::OnReloadPressed()
 void AFNCharacter::OnInteractPressed()
 {
 	UpdateFocusedPickup();
-	if (AFNPickup* Pickup = FocusedPickup.Get())
+	if (AFNLootChest* Chest = FocusedChest.Get())
+	{
+		ServerOpenChest(Chest);
+	}
+	else if (AFNPickup* Pickup = FocusedPickup.Get())
 	{
 		ServerPickup(Pickup);
 	}
@@ -452,6 +457,7 @@ void AFNCharacter::Tick(float DeltaSeconds)
 	{
 		SetActorRotation(FRotator(0.f, Ladder->GetActorRotation().Yaw, 0.f));
 	}
+	UpdateWeaponTilt(DeltaSeconds);
 	PushAnimVars();
 	UpdateLoopAnims();
 	UpdateFootsteps(DeltaSeconds);
@@ -544,10 +550,25 @@ void AFNCharacter::PushAnimVars()
 	FVector IKTarget = FVector::ZeroVector;
 	const bool bReloading = Inventory && Inventory->Action == EFNInventoryAction::Reloading;
 	const bool bClimbing = GetCharacterMovement() && GetCharacterMovement()->MovementMode == MOVE_Flying;
-	if (bArmed && !bReloading && !bClimbing && WeaponMesh && WeaponMesh->IsVisible() && CVarFNLeftHandIK.GetValueOnGameThread() != 0)
+	if (bArmed && !bClimbing && WeaponMesh && WeaponMesh->IsVisible() && CVarFNLeftHandIK.GetValueOnGameThread() != 0)
 	{
 		const FVector* Grip = LeftHandGrips.Find(ShownWeaponId);
-		const FVector Local = Grip ? *Grip : LeftHandGripDefault;
+		FVector Local = Grip ? *Grip : LeftHandGripDefault;
+		if (bReloading && Inventory->ActionDuration > 0.f)
+		{
+			// The reload animations were made for the gun higher in the hand, so the free hand missed the magazine by ~9 cm.
+			// Keep the hand on the gun instead: grip -> magazine -> down and out (old mag) -> magazine -> grip.
+			const AGameStateBase* GSB = GetWorld()->GetGameState();
+			const float Now = GSB ? GSB->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
+			const float T = FMath::Clamp(1.f - (Inventory->ActionEndServerTime - Now) / Inventory->ActionDuration, 0.f, 1.f);
+			const FVector Mag(Local.X * 0.6f, Local.Y * 0.45f, Local.Z - 10.f);
+			const FVector Out = Mag + FVector(10.f, -6.f, -32.f);
+			auto S = [](float A, float B, float X) { return FMath::SmoothStep(A, B, X); };
+			if (T < 0.15f)      Local = FMath::Lerp(Local, Mag, S(0.f, 0.15f, T));
+			else if (T < 0.45f) Local = FMath::Lerp(Mag, Out, S(0.15f, 0.45f, T));
+			else if (T < 0.75f) Local = FMath::Lerp(Out, Mag, S(0.45f, 0.75f, T));
+			else                Local = FMath::Lerp(Mag, Local, S(0.75f, 1.f, T));
+		}
 		const FVector World = WeaponMesh->GetComponentTransform().TransformPosition(Local);
 		const FTransform HandR = GetMesh()->GetSocketTransform(TEXT("hand_r"), RTS_World);
 		IKTarget = HandR.InverseTransformPosition(World);
@@ -761,6 +782,38 @@ void AFNCharacter::UpdateFocusedPickup()
 			FocusedPickup = Pickup;
 		}
 	}
+	FocusedChest = nullptr;
+	for (TActorIterator<AFNLootChest> It(GetWorld()); It; ++It)
+	{
+		if (It->bOpened)
+		{
+			continue;
+		}
+		const FVector Loc = It->GetActorLocation() + FVector(0, 0, 30.f);
+		const float Dist = FVector::Dist(Me, Loc);
+		if (Dist > InteractRange + 60.f)
+		{
+			continue;
+		}
+		const float Facing = FVector::DotProduct(ViewDir, (Loc - ViewLoc).GetSafeNormal());
+		const float Score = Facing * 2.f + (1.f - Dist / (InteractRange + 60.f)) + 0.1f;
+		if (Facing > 0.4f && Score > BestScore)
+		{
+			BestScore = Score;
+			FocusedChest = *It;
+			FocusedPickup = nullptr;
+		}
+	}
+}
+
+void AFNCharacter::ServerOpenChest_Implementation(AFNLootChest* Chest)
+{
+	if (!Chest || IsDead() || FVector::Dist(Chest->GetActorLocation(), GetActorLocation()) > InteractRange + 200.f)
+	{
+		return;
+	}
+	Chest->Open(this);
+	ClientPickupFeedback();
 }
 
 // ---------------------------------------------------------------- Shooting (client side)
@@ -772,7 +825,7 @@ float AFNCharacter::GetCurrentSpread() const
 	{
 		return 0.f;
 	}
-	float Spread = Def->SpreadDegrees;
+	float Spread = Def->SpreadDegrees * FNRarity::SpreadMult(Inventory->GetActiveRarity());
 	if (bIsAiming)
 	{
 		Spread *= 0.45f;
@@ -1138,7 +1191,7 @@ void AFNCharacter::ServerFire_Implementation(FVector_NetQuantize CameraStart, FV
 			{
 				// Damage falls off over the last 40% of the range.
 				const float Falloff = FMath::GetMappedRangeValueClamped(FVector2D(Def->RangeCm * 0.6f, Def->RangeCm), FVector2D(1.f, 0.5f), BestDist);
-				const float Damage = Def->Damage * Falloff * (bBestHead ? Def->HeadshotMultiplier : 1.f);
+				const float Damage = Def->Damage * FNRarity::DamageMult(Inventory->GetActiveRarity()) * Falloff * (bBestHead ? Def->HeadshotMultiplier : 1.f);
 				TPair<float, bool>& Entry = DamageByVictim.FindOrAdd(BestVictim);
 				Entry.Key += Damage;
 				Entry.Value |= bBestHead;
@@ -1228,7 +1281,7 @@ void AFNCharacter::ServerPickup_Implementation(AFNPickup* Pickup)
 	case EFNItemType::Weapon:
 	{
 		FFNWeaponSlot Replaced;
-		Inventory->AddWeapon(Data.WeaponId, Data.Amount, Replaced);
+		Inventory->AddWeapon(Data.WeaponId, Data.Amount, Replaced, Data.Rarity);
 		if (!Replaced.IsEmpty())
 		{
 			// Swap: the old weapon stays on the ground where the new one was.
@@ -1236,6 +1289,7 @@ void AFNCharacter::ServerPickup_Implementation(AFNPickup* Pickup)
 			Old.Type = EFNItemType::Weapon;
 			Old.WeaponId = Replaced.WeaponId;
 			Old.Amount = Replaced.AmmoInMag;
+			Old.Rarity = Replaced.Rarity;
 			Pickup->SetData(Old);
 			ClientPickupFeedback();
 			return;
@@ -1318,6 +1372,7 @@ void AFNCharacter::DropInventory()
 			D.Type = EFNItemType::Weapon;
 			D.WeaponId = Slot.WeaponId;
 			D.Amount = Slot.AmmoInMag;
+			D.Rarity = Slot.Rarity;
 			AFNPickup::SpawnPickup(GetWorld(), D, Spot());
 		}
 	}
@@ -1466,7 +1521,7 @@ void AFNCharacter::DebugDumpHands() const
 	const FTransform G = GetRightGrip(ShownWeaponId);
 	UE_LOG(LogTemp, Display, TEXT("FNHands: weapon=%s bounds origin=%s extent=%s grip loc=%s rot=%s"), *ShownWeaponId.ToString(),
 		*B.Origin.ToString(), *B.BoxExtent.ToString(), *G.GetLocation().ToString(), *G.Rotator().ToString());
-	static const TCHAR* Bones[] = { TEXT("hand_r"), TEXT("hand_l"), TEXT("lowerarm_l"),
+	static const TCHAR* Bones[] = { TEXT("hand_r"), TEXT("hand_l"), TEXT("lowerarm_l"), TEXT("lowerarm_r"), TEXT("upperarm_r"), TEXT("lowerarm_twist_01_r"),
 		TEXT("index_01_r"), TEXT("index_03_r"), TEXT("middle_01_r"), TEXT("thumb_03_r"),
 		TEXT("index_01_l"), TEXT("index_03_l"), TEXT("middle_01_l"), TEXT("middle_03_l"), TEXT("pinky_03_l"), TEXT("thumb_01_l"), TEXT("thumb_03_l") };
 	for (const TCHAR* Bone : Bones)
@@ -1480,4 +1535,19 @@ void AFNCharacter::DebugDumpHands() const
 	{
 		UE_LOG(LogTemp, Display, TEXT("FNHands: left grip %s = %s"), *L.Key.ToString(), *L.Value.ToString());
 	}
+}
+
+void AFNCharacter::UpdateWeaponTilt(float DeltaSeconds)
+{
+	if (GetNetMode() == NM_DedicatedServer || !WeaponMesh || GetMesh()->DoesSocketExist(WeaponSocket) || ShownWeaponId.IsNone())
+	{
+		return;
+	}
+	const bool bLongGun = ShownWeaponId != TEXT("Pistol");
+	const float Target = (bLongGun && !bIsAiming) ? 1.f : 0.f;
+	HipTiltAlpha = FMath::FInterpTo(HipTiltAlpha, Target, DeltaSeconds, 10.f);
+	const FQuat Q = FQuat::Slerp(FQuat::Identity, HipTilt.Quaternion(), HipTiltAlpha);
+	// Rotate about the grip (weapon space): v -> P + Q (v - P).
+	const FTransform Local(Q, HipTiltPivot - Q.RotateVector(HipTiltPivot));
+	WeaponMesh->SetRelativeTransform(Local * GetRightGrip(ShownWeaponId));
 }

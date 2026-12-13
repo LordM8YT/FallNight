@@ -7,6 +7,8 @@ public class FallNight : ModuleRules
 	public FallNight(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+		// Several .cpp files share anonymous-namespace names (Panel, Accent...); unity builds merge them and fail.
+		bUseUnity = false;
 
 		PublicDependencyModuleNames.AddRange(new string[] { "IKRig",
 			"Core",
@@ -25,7 +27,7 @@ public class FallNight : ModuleRules
 			"HTTP"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { });
+		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "RHI" });
 
 		if (Target.bBuildEditor)
 		{

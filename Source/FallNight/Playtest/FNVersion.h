@@ -3,4 +3,4 @@
 
 #pragma once
 
-#define FN_PLAYTEST_VERSION TEXT("PT-2026.12.05-1")
+#define FN_PLAYTEST_VERSION TEXT("PT-2026.12.11-1")

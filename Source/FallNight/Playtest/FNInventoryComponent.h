@@ -52,6 +52,7 @@ public:
 
 	const FFNWeaponDef* GetActiveWeaponDef() const;
 	FName GetActiveWeaponId() const;
+	EFNRarity GetActiveRarity() const;
 	int32 GetActiveMag() const;
 	int32 GetAmmo(EFNAmmoType Type) const;
 	bool HasAnyWeapon() const;
@@ -59,7 +60,7 @@ public:
 	// ---- Server only ----
 	void ServerClear();
 	/** Puts the weapon in an empty slot, or replaces the active one. OutReplaced is the slot that was dropped (may be empty). */
-	void AddWeapon(FName WeaponId, int32 MagAmmo, FFNWeaponSlot& OutReplaced);
+	void AddWeapon(FName WeaponId, int32 MagAmmo, FFNWeaponSlot& OutReplaced, EFNRarity Rarity = EFNRarity::Common);
 	/** Returns how many were taken. */
 	int32 AddAmmo(EFNAmmoType Type, int32 Amount);
 	int32 AddMeds(int32 Amount);

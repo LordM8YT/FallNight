@@ -7,6 +7,9 @@
 #include "FNHealthComponent.h"
 #include "FNLootPoint.h"
 #include "FNPickup.h"
+#include "FNLootChest.h"
+#include "FNBuildings.h"
+#include "Engine/StaticMeshActor.h"
 #include "FNPlayerState.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -649,6 +652,10 @@ void AFNBRGameMode::ClearWorldForNewRound()
 	{
 		Doomed.Add(*It);
 	}
+	for (TActorIterator<AFNLootChest> It(GetWorld()); It; ++It)
+	{
+		Doomed.Add(*It);
+	}
 	for (TActorIterator<AFNCharacter> It(GetWorld()); It; ++It)
 	{
 		if (!It->GetController() || It->IsDead())
@@ -692,6 +699,46 @@ void AFNBRGameMode::SpawnLoot(int32 Seed)
 	}
 
 	FRandomStream Stream(Seed);
+
+	// Generated town houses: floor loot on every storey and a chance of a chest per house, as in other battle royales
+	// (the hand-placed points mostly sat in the POIs and on the ground floor).
+	int32 Chests = 0;
+	const int32 HandPlaced = Points.Num();
+	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+	{
+		const FFNBuildingVariant* V = FNBuildings::Find(*It);
+		if (!V)
+		{
+			continue;
+		}
+		const float X0 = -V->W / 2.f, X1 = V->W / 2.f, Y0 = -V->D / 2.f, Y1 = V->D / 2.f;
+		// Free spots away from the stairs (they run along X0 from Y0 + 1.5) and the doors.
+		const FVector2D Spots[] = { { X1 - 1.2f, Y0 + 1.2f }, { X1 - 1.4f, 0.f }, { X0 + 4.5f, Y1 - 1.2f }, { 0.25f * X1, 0.3f * Y1 } };
+		for (int32 K = 0; K < V->Floors; ++K)
+		{
+			if (Stream.FRand() < 0.6f)
+			{
+				const FVector2D P = Spots[Stream.RandRange(0, UE_ARRAY_COUNT(Spots) - 1)];
+				Points.Add({ FNBuildings::ToWorld(*It, P.X, P.Y, K * V->FH + 0.3f), 0, 1.f });
+			}
+		}
+		if (Stream.FRand() < ChestChancePerHouse)
+		{
+			// Against the inner face of the Y1 wall, lid hinge to the wall, on a random storey.
+			const int32 K = Stream.RandRange(0, V->Floors - 1);
+			const FVector Loc = FNBuildings::ToWorld(*It, X1 - 1.7f, Y1 - 0.85f, K * V->FH + 0.01f);   // back edge 0.3 m off the wall so the lid clears it
+			const FRotator Rot(0.f, It->GetActorRotation().Yaw + 180.f, 0.f);
+			FActorSpawnParameters SP;
+			SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			if (AFNLootChest* Chest = GetWorld()->SpawnActor<AFNLootChest>(AFNLootChest::StaticClass(), Loc, Rot, SP))
+			{
+				Chest->Seed = Stream.RandHelper(INT32_MAX);
+				++Chests;
+			}
+		}
+	}
+	UE_LOG(LogFNMatch, Display, TEXT("Loot: %d hand-placed points, %d in houses, %d chests."), HandPlaced, Points.Num() - HandPlaced, Chests);
+
 	if (Points.Num() == 0)
 	{
 		// No loot points on this map: scatter loot around the player starts.
@@ -740,6 +787,12 @@ void AFNBRGameMode::SpawnLoot(int32 Seed)
 		{
 			D.Type = EFNItemType::Weapon;
 			D.WeaponId = RollWeapon(P.Tier);
+			{
+				// Floor loot rarity: mostly grey and green; high-tier spots are better.
+				static const float FloorRarity[5] = { 45.f, 30.f, 17.f, 6.f, 2.f };
+				static const float HighRarity[5] = { 25.f, 35.f, 25.f, 11.f, 4.f };
+				D.Rarity = FNRarity::Roll(Stream, P.Tier > 0 ? HighRarity : FloorRarity);
+			}
 			const FFNWeaponDef* Def = FNWeapons::Find(D.WeaponId);
 			D.Amount = Def ? Def->MagSize : 0;
 			AFNPickup::SpawnPickup(GetWorld(), D, P.Location);

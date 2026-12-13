@@ -80,8 +80,47 @@ public:
 	UFUNCTION(Exec) void FNGrip(FName WeaponId, float X, float Y, float Z, float Pitch, float Yaw, float Roll);
 	/** Test: left wrist target for a weapon, in weapon space. Local only. */
 	UFUNCTION(Exec) void FNLeftGrip(FName WeaponId, float X, float Y, float Z);
+	/** Test: hip tilt of the long guns about the grip (pitch yaw roll, weapon space). */
+	UFUNCTION(Exec) void FNHipTilt(float Pitch, float Yaw, float Roll);
+	/** Test: force the player skin (0 military, 1 mercenary, 2 ghillie, 3 redneck). */
+	UFUNCTION(Exec) void FNDebugSkin(int32 Index);
+	/** Test: stand in front of the Nth nearest closed loot chest (0 = nearest), facing it. */
+	UFUNCTION(Exec) void FNDebugGoChest(int32 Nth = 0);
+	/** Test: press E (interact). */
+	UFUNCTION(Exec) void FNDebugInteract();
 	/** Test: log the hand bones in weapon space. */
 	UFUNCTION(Exec) void FNHandDump();
+	/** Test: fly a camera over the whole island and into every building, taking a screenshot and timing CPU/GPU at each stop.
+	 *  Results: Saved/FlyTour/tour.csv and the screenshots. Also starts with -FNFlyTour on the command line (-FNFlyTourQuit quits after). */
+	UFUNCTION(Exec) void FNFlyTour(int32 FramesPerStop = 45);
+	struct FFlyStop { FVector Loc; FRotator Rot; FString Label; };
+	TArray<FFlyStop> FlyStops;
+	int32 FlyIndex = INDEX_NONE;
+	int32 FlyFrame = 0;
+	int32 FlyFramesPerStop = 45;
+	TArray<float> FlyFrameMs, FlyGameMs, FlyRenderMs, FlyGpuMs;
+	float FlyFirstFrameMs = 0.f;
+	FString FlyCsv;
+	FString FlyDir;
+	UPROPERTY(Transient) TObjectPtr<class ACameraActor> FlyCamera;
+	void TickFlyTour(float DeltaTime);
+	void BuildFlyStops();
+	/** Test: keep walking (forward/right -1..1, sprint 0/1) until called with 0 0 0. */
+	UFUNCTION(Exec) void FNDebugMove(float Forward, float Right, int32 bSprint);
+	/** Test: fire one shot straight ahead / press reload. */
+	UFUNCTION(Exec) void FNDebugShoot();
+	UFUNCTION(Exec) void FNDebugReload();
+	/** Test: put the pawn on the ground at X Y (cm), facing Yaw. */
+	UFUNCTION(Exec) void FNDebugTeleport(float X, float Y, float Yaw);
+	FVector2D DebugMoveInput = FVector2D::ZeroVector;
+	/** Test: teleport the pawn to the foot of each interior flight of the generated buildings and walk it up; result in Saved/StairTest.txt. */
+	UFUNCTION(Exec) void FNStairTest(int32 YSign = 1, int32 OnePerVariant = 1, int32 StartIndex = 0);
+	struct FStairRun { FString Label; FVector Start, End; float TargetZ = 0.f; float MaxZ = 0.f; };
+	TArray<FStairRun> StairRuns;
+	int32 StairIndex = INDEX_NONE;
+	float StairTime = 0.f;
+	FString StairLog;
+	void TickStairTest(float DeltaTime);
 
 	virtual void SetupInputComponent() override;
 	virtual void PlayerTick(float DeltaTime) override;

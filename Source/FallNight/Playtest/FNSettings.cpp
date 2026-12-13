@@ -22,6 +22,22 @@ float UFNGameUserSettings::GetVolume(EFNVolume Category) const
 
 void UFNGameUserSettings::ApplyGameSettings()
 {
+	if (SettingsRevision < 1)
+	{
+		// Unlimited FPS kept CPU and GPU at 100 % even in menus and small rooms (playtest reports of spikes). Default to 144.
+		if (GetFrameRateLimit() <= 0.f)
+		{
+			SetFrameRateLimit(144.f);
+		}
+		// A screen percentage of 0 is invalid; render at native resolution.
+		if (ScalabilityQuality.ResolutionQuality < 25.f)
+		{
+			ScalabilityQuality.ResolutionQuality = 100.f;
+		}
+		SettingsRevision = 1;
+		ApplyNonResolutionSettings();
+		SaveSettings();
+	}
 	if (IConsoleVariable* Lang = IConsoleManager::Get().FindConsoleVariable(TEXT("fn.Language")))
 	{
 		Lang->Set(Language, ECVF_SetByGameSetting);
@@ -42,6 +58,7 @@ void UFNGameUserSettings::SetToDefaults()
 	Language = 0;
 	bShowControlsHint = true;
 	KeyBinds.Reset();
+	FrameRateLimit = 144.f;
 }
 
 const TArray<UFNGameUserSettings::FAction>& UFNGameUserSettings::Actions()

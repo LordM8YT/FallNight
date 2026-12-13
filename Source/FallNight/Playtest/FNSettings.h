@@ -37,6 +37,8 @@ public:
 	UPROPERTY(config) bool bShowControlsHint = true;
 	/** Rebound gameplay keys (action id -> key). Missing = default. */
 	UPROPERTY(config) TMap<FName, FKey> KeyBinds;
+	/** Bumped when a default changes for players who already have a settings file (1: 144 FPS cap instead of unlimited). */
+	UPROPERTY(config) int32 SettingsRevision = 0;
 
 	struct FAction { FName Id; const TCHAR* LabelEn; const TCHAR* LabelNo; FKey Default; };
 	/** The rebindable gameplay actions (WASD and jump are fixed). */

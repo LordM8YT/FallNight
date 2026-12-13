@@ -575,6 +575,7 @@ void UFNHudWidget::UpdatePlayer()
 
 	const FFNWeaponDef* Def = Inv->GetActiveWeaponDef();
 	WeaponName->SetText(FText::FromString(Def ? Def->DisplayName.ToString().ToUpper() : FNLoc(TEXT("UNARMED"), TEXT("UBEVÆPNET"))));
+	WeaponName->SetColorAndOpacity(FSlateColor(Def ? FNRarity::Color(Inv->GetActiveRarity()) : FLinearColor::White));
 	MagText->SetText(Def ? FText::AsNumber(Inv->GetActiveMag()) : FText::FromString(TEXT("-")));
 	MagText->SetColorAndOpacity(FSlateColor(Def && Inv->GetActiveMag() == 0 ? Danger : FLinearColor::White));
 	ReserveText->SetText(Def ? FText::FromString(FString::Printf(TEXT("/ %d"), Inv->GetAmmo(Def->AmmoType))) : FText::GetEmpty());
@@ -598,6 +599,7 @@ void UFNHudWidget::UpdatePlayer()
 		CardPanels[i]->SetBrushColor(i == Inv->ActiveSlot ? FLinearColor(Accent.R * .35f, Accent.G * .35f, Accent.B * .35f, .85f) : Panel);
 		const FFNWeaponDef* D = FNWeapons::Find(Id);
 		CardLabels[i]->SetText(FText::FromString(D ? D->DisplayName.ToString().ToUpper() : FNLoc(TEXT("EMPTY"), TEXT("TOM"))));
+		CardLabels[i]->SetColorAndOpacity(FSlateColor(D ? FNRarity::Color(Inv->Slots[i].Rarity) : FLinearColor::White));
 		CardImages[i]->SetRenderOpacity(i == Inv->ActiveSlot ? 1.f : .65f);
 	}
 	// Weapon slot numbers follow rebinding too.
@@ -630,9 +632,16 @@ void UFNHudWidget::UpdatePlayer()
 		RS->SetSize(FVector2D(Size, Size));
 	}
 
-	if (const AFNPickup* Pickup = Char->GetFocusedPickup())
+	if (Char->GetFocusedChest())
+	{
+		PromptText->SetText(FText::FromString(FString::Printf(TEXT("[%s]  %s"), *HintKey(TEXT("Interact"), TEXT("E")), *FNLoc(TEXT("OPEN CHEST"), TEXT("ÅPNE KISTE")))));
+		PromptText->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.78f, 0.35f)));
+		PromptPanel->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	else if (const AFNPickup* Pickup = Char->GetFocusedPickup())
 	{
 		PromptText->SetText(FText::FromString(FString::Printf(TEXT("[%s]  %s  %s"), *HintKey(TEXT("Interact"), TEXT("E")), *FNLoc(TEXT("PICK UP"), TEXT("PLUKK OPP")), *Pickup->Data.GetLabel())));
+		PromptText->SetColorAndOpacity(FSlateColor(Pickup->Data.Type == EFNItemType::Weapon ? FNRarity::Color(Pickup->Data.Rarity) : FLinearColor::White));
 		PromptPanel->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else

@@ -52,3 +52,55 @@ namespace FNWeapons
 		return nullptr;
 	}
 }
+
+namespace FNRarity
+{
+	FLinearColor Color(EFNRarity R)
+	{
+		switch (R)
+		{
+		case EFNRarity::Uncommon: return FLinearColor(0.20f, 0.85f, 0.25f);
+		case EFNRarity::Rare: return FLinearColor(0.15f, 0.50f, 1.00f);
+		case EFNRarity::Epic: return FLinearColor(0.70f, 0.25f, 1.00f);
+		case EFNRarity::Legendary: return FLinearColor(1.00f, 0.62f, 0.10f);
+		default: return FLinearColor(0.75f, 0.75f, 0.75f);
+		}
+	}
+
+	FString Name(EFNRarity R)
+	{
+		switch (R)
+		{
+		case EFNRarity::Uncommon: return TEXT("Uncommon");
+		case EFNRarity::Rare: return TEXT("Rare");
+		case EFNRarity::Epic: return TEXT("Epic");
+		case EFNRarity::Legendary: return TEXT("Legendary");
+		default: return TEXT("Common");
+		}
+	}
+
+	float DamageMult(EFNRarity R)
+	{
+		static const float M[] = { 1.00f, 1.05f, 1.10f, 1.15f, 1.21f };
+		return M[FMath::Clamp(static_cast<int32>(R), 0, 4)];
+	}
+
+	float SpreadMult(EFNRarity R)
+	{
+		static const float M[] = { 1.00f, 0.95f, 0.90f, 0.85f, 0.80f };
+		return M[FMath::Clamp(static_cast<int32>(R), 0, 4)];
+	}
+
+	EFNRarity Roll(FRandomStream& Stream, const float (&Weights)[5])
+	{
+		float Total = 0.f;
+		for (float W : Weights) { Total += W; }
+		float X = Stream.FRandRange(0.f, Total);
+		for (int32 i = 0; i < 5; ++i)
+		{
+			if (X < Weights[i]) { return static_cast<EFNRarity>(i); }
+			X -= Weights[i];
+		}
+		return EFNRarity::Common;
+	}
+}

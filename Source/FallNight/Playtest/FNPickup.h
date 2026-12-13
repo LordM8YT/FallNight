@@ -10,6 +10,7 @@
 class UStaticMeshComponent;
 class USkeletalMeshComponent;
 class URotatingMovementComponent;
+class UPointLightComponent;
 
 USTRUCT(BlueprintType)
 struct FFNPickupData
@@ -23,6 +24,8 @@ struct FFNPickupData
 	UPROPERTY(BlueprintReadOnly) EFNAmmoType AmmoType = EFNAmmoType::Light;
 	/** Rounds in the magazine for weapons, count for everything else. */
 	UPROPERTY(BlueprintReadOnly) int32 Amount = 0;
+	/** Weapons only. */
+	UPROPERTY(BlueprintReadOnly) EFNRarity Rarity = EFNRarity::Common;
 
 	FString GetLabel() const;
 };
@@ -57,4 +60,6 @@ protected:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> ItemMesh;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USkeletalMeshComponent> WeaponMesh;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<URotatingMovementComponent> Spin;
+	/** Rarity glow under weapons. */
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> Glow;
 };

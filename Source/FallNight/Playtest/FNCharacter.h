@@ -57,6 +57,12 @@ public:
 	/** Gun in hand_r per weapon id; falls back to WeaponGripOffset (PistolGripOffset for the pistol). Each Synty gun has its grip at a different spot. */
 	UPROPERTY(EditDefaultsOnly, Category="FallNight|Weapon") TMap<FName, FTransform> WeaponGrips;
 	FTransform GetRightGrip(FName Id) const;
+	/** Long guns in hip pose: the Starter Pack hip pose holds the right forearm right over the stock, so the stock went through the arm.
+	 *  Swing the gun about the grip (stock towards the body and slightly down) while not aiming; ADS keeps the straight grip. */
+	UPROPERTY(EditDefaultsOnly, Category="FallNight|Weapon") FRotator HipTilt = FRotator(0.f, 20.f, -6.f);
+	UPROPERTY(EditDefaultsOnly, Category="FallNight|Weapon") FVector HipTiltPivot = FVector(-4.f, -1.f, -4.f);
+	float HipTiltAlpha = 1.f;
+	void UpdateWeaponTilt(float DeltaSeconds);
 	UPROPERTY(EditDefaultsOnly, Category="FallNight|Weapon") FVector LeftHandGripDefault = FVector(-4.f, 24.f, -6.f);
 	float LeftHandIKAlphaSmoothed = 0.f;
 	UPROPERTY(EditDefaultsOnly, Category="FallNight|FX") TObjectPtr<UParticleSystem> MuzzleFX;
@@ -101,6 +107,8 @@ public:
 	/** Test: tune the grips live (local only, not replicated). */
 	void DebugSetGrip(FName Id, const FTransform& T);
 	void DebugSetLeftGrip(FName Id, const FVector& V);
+	void DebugSetHipTilt(const FRotator& R) { HipTilt = R; }
+	void DebugSetSkin(int32 Index) { SkinIndex = static_cast<uint8>(FMath::Clamp(Index, 0, Skins.Num() - 1)); ApplySkin(); }
 	/** Test: log hand/finger bones in weapon space and the weapon's bounds. */
 	void DebugDumpHands() const;
 	UFUNCTION(BlueprintPure, Category="FallNight") bool HasWeaponEquipped() const;
@@ -109,11 +117,16 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="FallNight") float SeaLevel = 0.f;
 	UFNMovementComponent* GetFNMovement() const;
 	AFNPickup* GetFocusedPickup() const { return FocusedPickup.Get(); }
+	class AFNLootChest* GetFocusedChest() const { return FocusedChest.Get(); }
 	/** Current spread in degrees for the crosshair. */
 	float GetCurrentSpread() const;
 
 	/** Test helper (owning client): aim at a point and pull the trigger once. */
 	void DebugFireAt(const FVector& Target);
+	/** Test: hold or release sprint, press reload (same paths as the keys). */
+	void DebugSprint(bool bOn) { if (bOn) { OnSprintPressed(); } else { OnSprintReleased(); } }
+	void DebugReload() { OnReloadPressed(); }
+	void DebugInteract() { OnInteractPressed(); }
 	/** Server: run the normal pickup path. */
 	void DebugPickup(AFNPickup* Pickup);
 
@@ -165,6 +178,7 @@ protected:
 	UFUNCTION(Server, Reliable) void ServerEquipSlot(int32 Slot);
 	UFUNCTION(Server, Reliable) void ServerUseItem(EFNInventoryAction Request);
 	UFUNCTION(Server, Reliable) void ServerPickup(AFNPickup* Pickup);
+	UFUNCTION(Server, Reliable) void ServerOpenChest(class AFNLootChest* Chest);
 	UFUNCTION(Server, Reliable) void ServerSetAiming(bool bAim);
 	UFUNCTION(Client, Unreliable) void ClientPickupFeedback();
 
@@ -212,5 +226,6 @@ protected:
 	UPROPERTY(Transient) TObjectPtr<class UPointLightComponent> MuzzleLight;
 	float MuzzleLightUntil = 0.f;
 	TWeakObjectPtr<AFNPickup> FocusedPickup;
+	TWeakObjectPtr<class AFNLootChest> FocusedChest;
 	float NextFocusCheck = 0.f;
 };

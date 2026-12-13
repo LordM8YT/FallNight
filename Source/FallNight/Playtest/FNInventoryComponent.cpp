@@ -43,6 +43,11 @@ const FFNWeaponDef* UFNInventoryComponent::GetActiveWeaponDef() const
 	return Slots.IsValidIndex(ActiveSlot) ? FNWeapons::Find(Slots[ActiveSlot].WeaponId) : nullptr;
 }
 
+EFNRarity UFNInventoryComponent::GetActiveRarity() const
+{
+	return Slots.IsValidIndex(ActiveSlot) ? Slots[ActiveSlot].Rarity : EFNRarity::Common;
+}
+
 FName UFNInventoryComponent::GetActiveWeaponId() const
 {
 	return Slots.IsValidIndex(ActiveSlot) ? Slots[ActiveSlot].WeaponId : NAME_None;
@@ -109,7 +114,7 @@ void UFNInventoryComponent::ServerClear()
 	Changed();
 }
 
-void UFNInventoryComponent::AddWeapon(FName WeaponId, int32 MagAmmo, FFNWeaponSlot& OutReplaced)
+void UFNInventoryComponent::AddWeapon(FName WeaponId, int32 MagAmmo, FFNWeaponSlot& OutReplaced, EFNRarity Rarity)
 {
 	OutReplaced = FFNWeaponSlot();
 	const FFNWeaponDef* Def = FNWeapons::Find(WeaponId);
@@ -137,6 +142,7 @@ void UFNInventoryComponent::AddWeapon(FName WeaponId, int32 MagAmmo, FFNWeaponSl
 	}
 	Slots[Target].WeaponId = WeaponId;
 	Slots[Target].AmmoInMag = FMath::Clamp(MagAmmo, 0, Def->MagSize);
+	Slots[Target].Rarity = Rarity;
 	ActiveSlot = Target;
 	Changed();
 }

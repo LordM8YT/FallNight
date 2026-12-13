@@ -1,6 +1,7 @@
 #include "FNPickup.h"
 
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
@@ -35,7 +36,7 @@ FString FFNPickupData::GetLabel() const
 	case EFNItemType::Weapon:
 		if (const FFNWeaponDef* Def = FNWeapons::Find(WeaponId))
 		{
-			return Def->DisplayName.ToString();
+			return FString::Printf(TEXT("%s %s"), *FNRarity::Name(Rarity), *Def->DisplayName.ToString());
 		}
 		return WeaponId.ToString();
 	case EFNItemType::Ammo: return FString::Printf(TEXT("%s x%d"), *AFNPickup::AmmoName(AmmoType), Amount);
@@ -66,6 +67,15 @@ AFNPickup::AFNPickup()
 	WeaponMesh->SetupAttachment(Root);
 	WeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	WeaponMesh->SetRelativeLocation(FVector(0.f, 0.f, 35.f));
+
+	Glow = CreateDefaultSubobject<UPointLightComponent>(TEXT("Glow"));
+	Glow->SetupAttachment(Root);
+	Glow->SetRelativeLocation(FVector(0.f, 0.f, 25.f));
+	Glow->SetAttenuationRadius(160.f);
+	Glow->SetIntensity(0.f);
+	Glow->SetCastShadows(false);
+	Glow->SetVisibility(false);
+	Glow->MaxDrawDistance = 3500.f;   // hundreds of pickups: only light the ones nearby
 
 	Spin = CreateDefaultSubobject<URotatingMovementComponent>(TEXT("Spin"));
 	Spin->RotationRate = FRotator(0.f, 60.f, 0.f);
@@ -140,6 +150,10 @@ void AFNPickup::ApplyVisual()
 		ItemMesh->SetVisibility(false);
 		// Lie the weapon on its side so it reads as loot.
 		WeaponMesh->SetRelativeRotation(FRotator(0.f, 0.f, 90.f));
+		// Rarity glow, brighter for better guns (grey is faint so it still reads on the floor).
+		Glow->SetLightColor(FNRarity::Color(Data.Rarity));
+		Glow->SetIntensity(Data.Rarity == EFNRarity::Common ? 600.f : 1500.f + 500.f * static_cast<int32>(Data.Rarity));
+		Glow->SetVisibility(true);
 		return;
 	}
 
@@ -152,6 +166,7 @@ void AFNPickup::ApplyVisual()
 	case EFNItemType::Shield: Path = ShieldMesh; break;
 	default: break;
 	}
+	Glow->SetVisibility(false);
 	UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, Path);
 	ItemMesh->SetStaticMesh(Mesh);
 	ItemMesh->SetVisibility(Mesh != nullptr);

@@ -1,4 +1,6 @@
 #include "FNBRPlayerController.h"
+#include "FNBuildings.h"
+#include "FNLootChest.h"
 
 #include "FNAudio.h"
 #include "FNHUD.h"
@@ -32,6 +34,12 @@
 #include "GenericPlatform/GenericPlatformProcess.h"
 #include "HAL/PlatformProcess.h"
 #include "Net/UnrealNetwork.h"
+#include "Engine/StaticMeshActor.h"
+#include "Engine/StaticMesh.h"
+#include "UnrealClient.h"
+#include "RenderTimer.h"
+#include "DynamicRHI.h"
+#include "HAL/FileManager.h"
 
 AFNBRPlayerController::AFNBRPlayerController()
 {
@@ -99,6 +107,12 @@ void AFNBRPlayerController::BeginPlay()
 	if (UFNGameUserSettings* S = UFNGameUserSettings::Get())
 	{
 		S->ApplyGameSettings();
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("FNFlyTour")))
+	{
+		// Test: start the camera tour once the match has started (the pawn changes at match start).
+		FTimerHandle H;
+		GetWorldTimerManager().SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [this]() { FNFlyTour(45); }), 45.f, false);
 	}
 	// Ambience bed for the whole island (synthesised sea and wind loops).
 	SeaLoop = FNAudio::Loop2D(GetWorld(), SeaPath, SeaVolume, EFNVolume::Effects);
@@ -390,6 +404,23 @@ void AFNBRPlayerController::PlayerTick(float DeltaTime)
 	if (!IsLocalController())
 	{
 		return;
+	}
+	if (FlyIndex != INDEX_NONE)
+	{
+		TickFlyTour(DeltaTime);
+	}
+	if (!DebugMoveInput.IsZero())
+	{
+		if (APawn* MP = GetPawn())
+		{
+			const FRotator Yaw(0.f, GetControlRotation().Yaw, 0.f);
+			MP->AddMovementInput(Yaw.Vector(), DebugMoveInput.X);
+			MP->AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y), DebugMoveInput.Y);
+		}
+	}
+	if (StairIndex != INDEX_NONE)
+	{
+		TickStairTest(DeltaTime);
 	}
 	if (MainMenu)
 	{
@@ -767,5 +798,347 @@ void AFNBRPlayerController::FNDebugZoneNow()
 			GS->ZoneRevealTime = FMath::Min(GS->ZoneRevealTime, Now);
 		GS->ZoneShrinkEndTime = Now + 5.f;
 		GS->ForceNetUpdate();
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fly tour (test): camera stops over the island and in/around every building, with timings.
+
+void AFNBRPlayerController::BuildFlyStops()
+{
+	FlyStops.Reset();
+	FBox Island(ForceInit);
+	TArray<AStaticMeshActor*> Buildings;
+	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+	{
+		const UStaticMesh* Mesh = It->GetStaticMeshComponent() ? It->GetStaticMeshComponent()->GetStaticMesh() : nullptr;
+		if (!Mesh)
+		{
+			continue;
+		}
+		const FString Name = Mesh->GetName();
+		if (Name.Contains(TEXT("Terreng")))
+		{
+			Island += It->GetComponentsBoundingBox();
+		}
+		if (Name.Contains(TEXT("Bygg")) || Name.Contains(TEXT("_Bld_")) || Name.Contains(TEXT("GuardTower")))
+		{
+			Buildings.Add(*It);
+		}
+	}
+	if (!Island.IsValid)
+	{
+		Island = FBox(FVector(-30000.f, -30000.f, 0.f), FVector(30000.f, 30000.f, 5000.f));
+	}
+	const FVector C = Island.GetCenter();
+	// 1) Aerial ring around the island looking in, then a grid over it looking down at 35 degrees.
+	for (int32 A = 0; A < 360; A += 45)
+	{
+		const FVector Dir = FRotator(0.f, A, 0.f).Vector();
+		const FVector L = C + Dir * (Island.GetExtent().GetMax() * 1.3f) + FVector(0, 0, 9000.f);
+		FlyStops.Add({ L, (C - L).Rotation(), FString::Printf(TEXT("ring_%03d"), A) });
+	}
+	const float Step = 12000.f;
+	for (float X = Island.Min.X + Step * 0.5f; X < Island.Max.X; X += Step)
+	{
+		for (float Y = Island.Min.Y + Step * 0.5f; Y < Island.Max.Y; Y += Step)
+		{
+			for (int32 Yaw = 0; Yaw < 360; Yaw += 90)
+			{
+				FlyStops.Add({ FVector(X, Y, Island.Max.Z + 4000.f), FRotator(-35.f, Yaw, 0.f),
+					FString::Printf(TEXT("grid_%d_%d_%d"), FMath::RoundToInt(X / 100.f), FMath::RoundToInt(Y / 100.f), Yaw) });
+			}
+		}
+	}
+	// 2) Every building: one shot from outside (street height, looking at it) and two from inside (ground floor).
+	Buildings.Sort([](const AStaticMeshActor& A, const AStaticMeshActor& B)
+	{
+		return A.GetActorLocation().X + A.GetActorLocation().Y * 0.01f < B.GetActorLocation().X + B.GetActorLocation().Y * 0.01f;
+	});
+	for (AStaticMeshActor* B : Buildings)
+	{
+		const FBox Box = B->GetComponentsBoundingBox();
+		const FVector BC = Box.GetCenter();
+		FVector Out = (BC - C).GetSafeNormal2D();
+		if (Out.IsNearlyZero())
+		{
+			Out = FVector::ForwardVector;
+		}
+		const FString Id = FString::Printf(TEXT("%s_%s"), *B->GetStaticMeshComponent()->GetStaticMesh()->GetName(), *B->GetName());
+		const FVector Ext = BC + Out * (Box.GetExtent().Size2D() + 1200.f);
+		const FVector ExtL(Ext.X, Ext.Y, Box.Min.Z + 400.f);
+		FlyStops.Add({ ExtL, (FVector(BC.X, BC.Y, Box.Min.Z + 400.f) - ExtL).Rotation(), TEXT("out_") + Id });
+		const FVector In(BC.X, BC.Y, Box.Min.Z + 170.f);
+		FlyStops.Add({ In, FRotator(-5.f, B->GetActorRotation().Yaw, 0.f), TEXT("in_a_") + Id });
+		FlyStops.Add({ In, FRotator(-5.f, B->GetActorRotation().Yaw + 180.f, 0.f), TEXT("in_b_") + Id });
+	}
+	UE_LOG(LogTemp, Display, TEXT("FNFlyTour: %d stops (%d buildings), island %s"), FlyStops.Num(), Buildings.Num(), *Island.ToString());
+}
+
+void AFNBRPlayerController::FNFlyTour(int32 FramesPerStop)
+{
+	if (FlyIndex != INDEX_NONE)
+	{
+		FlyIndex = INDEX_NONE; // a second call stops the tour
+		SetViewTarget(GetPawn());
+		return;
+	}
+	FlyFramesPerStop = FMath::Max(FramesPerStop, 20);
+	BuildFlyStops();
+	FlyDir = FPaths::ProjectSavedDir() / TEXT("FlyTour");
+	IFileManager::Get().MakeDirectory(*FlyDir, true);
+	FlyCsv = TEXT("idx,label,x,y,z,first_ms,avg_ms,max_ms,game_ms,render_ms,gpu_ms,gpu_max_ms\n");
+	if (!FlyCamera)
+	{
+		FlyCamera = GetWorld()->SpawnActor<ACameraActor>();
+		FlyCamera->GetCameraComponent()->bConstrainAspectRatio = false;
+		FlyCamera->GetCameraComponent()->SetFieldOfView(90.f);
+	}
+	FlyIndex = 0;
+	FlyFrame = 0;
+}
+
+void AFNBRPlayerController::TickFlyTour(float DeltaTime)
+{
+	if (!FlyStops.IsValidIndex(FlyIndex) || !FlyCamera)
+	{
+		FFileHelper::SaveStringToFile(FlyCsv, *(FlyDir / TEXT("tour.csv")));
+		UE_LOG(LogTemp, Display, TEXT("FNFlyTour: done, %s"), *(FlyDir / TEXT("tour.csv")));
+		FlyIndex = INDEX_NONE;
+		SetViewTarget(GetPawn());
+		if (FParse::Param(FCommandLine::Get(), TEXT("FNFlyTourQuit")))
+		{
+			ConsoleCommand(TEXT("quit"));
+		}
+		return;
+	}
+	const FFlyStop& S = FlyStops[FlyIndex];
+	if (FlyFrame == 0)
+	{
+		FlyCamera->SetActorLocationAndRotation(S.Loc, S.Rot);
+		SetViewTarget(FlyCamera);
+		FlyFrameMs.Reset(); FlyGameMs.Reset(); FlyRenderMs.Reset(); FlyGpuMs.Reset();
+		FlyFirstFrameMs = 0.f;
+	}
+	else if (GetViewTarget() != FlyCamera)
+	{
+		SetViewTarget(FlyCamera); // respawn/death can steal the view
+	}
+	const float FrameMs = FApp::GetDeltaTime() * 1000.f;
+	if (FlyFrame >= 1 && FlyFrame <= 5)
+	{
+		FlyFirstFrameMs = FMath::Max(FlyFirstFrameMs, FrameMs); // hitch right after the jump (streaming, shader/PSO compiles)
+	}
+	const int32 Settle = 15;
+	if (FlyFrame > Settle && FlyFrame < FlyFramesPerStop - 4)
+	{
+		// Stops before the screenshot frame: a screenshot itself costs ~250 ms and is not a game hitch.
+		FlyFrameMs.Add(FrameMs);
+		FlyGameMs.Add(FPlatformTime::ToMilliseconds(GGameThreadTime));
+		FlyRenderMs.Add(FPlatformTime::ToMilliseconds(GRenderThreadTime));
+		FlyGpuMs.Add(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0)));
+	}
+	if (FlyFrame == FlyFramesPerStop - 3)
+	{
+		FScreenshotRequest::RequestScreenshot(FlyDir / FString::Printf(TEXT("%04d_%s.png"), FlyIndex, *S.Label), false, false);
+	}
+	if (++FlyFrame >= FlyFramesPerStop)
+	{
+		auto Avg = [](const TArray<float>& V) { float T = 0.f; for (float F : V) { T += F; } return V.Num() ? T / V.Num() : 0.f; };
+		auto Max = [](const TArray<float>& V) { float M = 0.f; for (float F : V) { M = FMath::Max(M, F); } return M; };
+		FlyCsv += FString::Printf(TEXT("%d,%s,%.0f,%.0f,%.0f,%.1f,%.2f,%.1f,%.2f,%.2f,%.2f,%.1f\n"), FlyIndex, *S.Label, S.Loc.X, S.Loc.Y, S.Loc.Z,
+			FlyFirstFrameMs, Avg(FlyFrameMs), Max(FlyFrameMs), Avg(FlyGameMs), Avg(FlyRenderMs), Avg(FlyGpuMs), Max(FlyGpuMs));
+		if (FlyIndex % 20 == 0)
+		{
+			UE_LOG(LogTemp, Display, TEXT("FNFlyTour: %d/%d"), FlyIndex, FlyStops.Num());
+			FFileHelper::SaveStringToFile(FlyCsv, *(FlyDir / TEXT("tour.csv")));
+		}
+		++FlyIndex;
+		FlyFrame = 0;
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stair test (test): walk the pawn up every interior flight of the generated Sildholmen buildings.
+// The flights follow island2.py hall(): lanes at X0+1.1 / X0+2.5, start at Y0+1.5, 0.2 m rise and 0.3 m tread per step.
+
+void AFNBRPlayerController::FNStairTest(int32 YSign, int32 OnePerVariant, int32 StartIndex)
+{
+	StairRuns.Reset();
+	TSet<FString> Seen;
+	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+	{
+		const UStaticMesh* Mesh = It->GetStaticMeshComponent() ? It->GetStaticMeshComponent()->GetStaticMesh() : nullptr;
+		const FFNBuildingVariant* V = FNBuildings::Find(*It);
+		if (!V || (OnePerVariant && Seen.Contains(Mesh->GetName())))
+		{
+			continue;
+		}
+		Seen.Add(Mesh->GetName());
+		const FTransform T = It->GetActorTransform();
+		const float X0 = -V->W / 2.f, Y0 = -V->D / 2.f;
+		const int32 N = FMath::RoundToInt(V->FH / 0.2f);
+		const float Run = N * 0.3f;
+		for (int32 K = 0; K < V->Floors; ++K)
+		{
+			const float Lane = (K % 2 == 0) ? X0 + 1.1f : X0 + 2.5f;
+			const float YStart = (K % 2 == 0) ? Y0 + 1.5f : Y0 + 1.5f + Run;
+			const float Dir = (K % 2 == 0) ? 1.f : -1.f;
+			auto P = [&](float GX, float GY, float GZ) { return T.TransformPosition(FVector(GX * 100.f, YSign * GY * 100.f, GZ * 100.f)); };
+			FStairRun R;
+			R.Label = FString::Printf(TEXT("%s/%s flight %d"), *Mesh->GetName(), *It->GetName(), K);
+			R.Start = P(Lane, YStart - Dir * 0.8f, K * V->FH + 0.05f);
+			R.End = P(Lane, YStart + Dir * (Run + 0.6f), (K + 1) * V->FH);
+			R.TargetZ = R.End.Z;
+			StairRuns.Add(R);
+		}
+	}
+	StairIndex = FMath::Clamp(StartIndex, 0, FMath::Max(StairRuns.Num() - 1, 0));
+	StairTime = 0.f;
+	StairLog = FString::Printf(TEXT("StairTest ysign=%d runs=%d from=%d\n"), YSign, StairRuns.Num(), StairIndex);
+	UE_LOG(LogTemp, Display, TEXT("FNStairTest: %d flights"), StairRuns.Num());
+}
+
+void AFNBRPlayerController::TickStairTest(float DeltaTime)
+{
+	APawn* P = GetPawn();
+	if (!P || !StairRuns.IsValidIndex(StairIndex))
+	{
+		if (StairRuns.Num() > 0)
+		{
+			FFileHelper::SaveStringToFile(StairLog, *(FPaths::ProjectSavedDir() / TEXT("StairTest.txt")), FFileHelper::EEncodingOptions::AutoDetect, &IFileManager::Get(), FILEWRITE_Append);
+			UE_LOG(LogTemp, Display, TEXT("FNStairTest: done -> %s"), *(FPaths::ProjectSavedDir() / TEXT("StairTest.txt")));
+		}
+		StairIndex = INDEX_NONE;
+		return;
+	}
+	FStairRun& R = StairRuns[StairIndex];
+	if (StairTime == 0.f)
+	{
+		const float Half = P->GetSimpleCollisionHalfHeight();
+		P->SetActorLocation(R.Start + FVector(0, 0, Half + 2.f), false, nullptr, ETeleportType::TeleportPhysics);
+		const FRotator Yaw(0.f, (R.End - R.Start).Rotation().Yaw, 0.f);
+		SetControlRotation(Yaw);
+		P->SetActorRotation(Yaw);
+		R.MaxZ = -1e9f;
+	}
+	StairTime += DeltaTime;
+	const FVector To = (R.End - P->GetActorLocation()).GetSafeNormal2D();
+	if (StairTime > 0.3f)
+	{
+		P->AddMovementInput(To, 1.f);
+	}
+	const float FeetZ = P->GetActorLocation().Z - P->GetSimpleCollisionHalfHeight();
+	R.MaxZ = FMath::Max(R.MaxZ, FeetZ);
+	const bool bReached = FVector::Dist2D(P->GetActorLocation(), R.End) < 60.f && FMath::Abs(FeetZ - R.TargetZ) < 40.f;
+	if (bReached || StairTime > 7.f)
+	{
+		StairLog += FString::Printf(TEXT("%s %s start=%s feet=%.0f target=%.0f maxfeet=%.0f dist2d=%.0f t=%.1f\n"),
+			bReached ? TEXT("OK  ") : TEXT("FAIL"), *R.Label, *R.Start.ToString(), FeetZ, R.TargetZ, R.MaxZ,
+			FVector::Dist2D(P->GetActorLocation(), R.End), StairTime);
+		if (!bReached)
+		{
+			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("StairFail") / FString::Printf(TEXT("%03d.png"), StairIndex), false, false);
+		}
+		++StairIndex;
+		StairTime = 0.f;
+	}
+}
+
+void AFNBRPlayerController::FNDebugMove(float Forward, float Right, int32 bSprint)
+{
+	DebugMoveInput = FVector2D(Forward, Right);
+	if (AFNCharacter* Me = Cast<AFNCharacter>(GetPawn()))
+	{
+		Me->DebugSprint(bSprint != 0);
+	}
+}
+
+void AFNBRPlayerController::FNDebugShoot()
+{
+	if (AFNCharacter* Me = Cast<AFNCharacter>(GetPawn()))
+	{
+		Me->DebugFireAt(Me->GetActorLocation() + GetControlRotation().Vector() * 3000.f);
+	}
+}
+
+void AFNBRPlayerController::FNDebugReload()
+{
+	if (AFNCharacter* Me = Cast<AFNCharacter>(GetPawn()))
+	{
+		Me->DebugReload();
+	}
+}
+
+void AFNBRPlayerController::FNDebugTeleport(float X, float Y, float Yaw)
+{
+	APawn* P = GetPawn();
+	if (!P)
+	{
+		return;
+	}
+	FHitResult Hit;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(FNDebugTeleport), false, P);
+	const FVector Top(X, Y, 20000.f);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Top, Top - FVector(0, 0, 40000.f), ECC_Visibility, Q))
+	{
+		P->SetActorLocation(Hit.ImpactPoint + FVector(0, 0, P->GetSimpleCollisionHalfHeight() + 5.f), false, nullptr, ETeleportType::TeleportPhysics);
+		SetControlRotation(FRotator(0.f, Yaw, 0.f));
+		P->SetActorRotation(FRotator(0.f, Yaw, 0.f));
+	}
+}
+
+void AFNBRPlayerController::FNHipTilt(float Pitch, float Yaw, float Roll)
+{
+	if (AFNCharacter* Me = Cast<AFNCharacter>(GetPawn()))
+	{
+		Me->DebugSetHipTilt(FRotator(Pitch, Yaw, Roll));
+	}
+}
+
+void AFNBRPlayerController::FNDebugSkin(int32 Index)
+{
+	if (AFNCharacter* Me = Cast<AFNCharacter>(GetPawn()))
+	{
+		Me->DebugSetSkin(Index);
+	}
+}
+
+void AFNBRPlayerController::FNDebugGoChest(int32 Nth)
+{
+	APawn* P = GetPawn();
+	if (!P)
+	{
+		return;
+	}
+	TArray<AFNLootChest*> Chests;
+	for (TActorIterator<AFNLootChest> It(GetWorld()); It; ++It)
+	{
+		if (!It->bOpened)
+		{
+			Chests.Add(*It);
+		}
+	}
+	const FVector Me = P->GetActorLocation();
+	Chests.Sort([&](const AFNLootChest& A, const AFNLootChest& B) { return FVector::DistSquared(A.GetActorLocation(), Me) < FVector::DistSquared(B.GetActorLocation(), Me); });
+	if (!Chests.IsValidIndex(Nth))
+	{
+		UE_LOG(LogTemp, Display, TEXT("FNDebugGoChest: only %d closed chests"), Chests.Num());
+		return;
+	}
+	AFNLootChest* C = Chests[Nth];
+	// The open side is the chest's +Y (right vector).
+	const FVector Stand = C->GetActorLocation() + C->GetActorRightVector() * 170.f + FVector(0, 0, P->GetSimpleCollisionHalfHeight() + 5.f);
+	P->SetActorLocation(Stand, false, nullptr, ETeleportType::TeleportPhysics);
+	const FRotator Face = (C->GetActorLocation() - Stand).Rotation();
+	SetControlRotation(FRotator(-20.f, Face.Yaw, 0.f));
+	UE_LOG(LogTemp, Display, TEXT("FNDebugGoChest: %d closed chests, at %s"), Chests.Num(), *C->GetActorLocation().ToString());
+}
+
+void AFNBRPlayerController::FNDebugInteract()
+{
+	if (AFNCharacter* Me = Cast<AFNCharacter>(GetPawn()))
+	{
+		Me->DebugInteract();
 	}
 }

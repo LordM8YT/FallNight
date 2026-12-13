@@ -32,6 +32,18 @@ enum class EFNAmmoType : uint8
 	Count UMETA(Hidden)
 };
 
+/** Loot rarity, as in other battle royales: grey, green, blue, purple, gold. */
+UENUM(BlueprintType)
+enum class EFNRarity : uint8
+{
+	Common,
+	Uncommon,
+	Rare,
+	Epic,
+	Legendary,
+	Count UMETA(Hidden)
+};
+
 /** One weapon type. Kept in code for the first playtest; can move to a DataTable without changing callers. */
 USTRUCT(BlueprintType)
 struct FFNWeaponDef
@@ -62,6 +74,7 @@ struct FFNWeaponSlot
 
 	UPROPERTY(BlueprintReadOnly) FName WeaponId;
 	UPROPERTY(BlueprintReadOnly) int32 AmmoInMag = 0;
+	UPROPERTY(BlueprintReadOnly) EFNRarity Rarity = EFNRarity::Common;
 
 	bool IsEmpty() const { return WeaponId.IsNone(); }
 };
@@ -77,6 +90,18 @@ struct FFNZonePhase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float ShrinkSeconds = 45.f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) float DamagePerSecond = 2.f;
 };
+
+namespace FNRarity
+{
+	FALLNIGHT_API FLinearColor Color(EFNRarity R);
+	FALLNIGHT_API FString Name(EFNRarity R);
+	/** Damage x1.00 .. x1.21 from common to legendary. */
+	FALLNIGHT_API float DamageMult(EFNRarity R);
+	/** Spread x1.00 .. x0.80 from common to legendary. */
+	FALLNIGHT_API float SpreadMult(EFNRarity R);
+	/** Weighted roll. Weights indexed by EFNRarity. */
+	FALLNIGHT_API EFNRarity Roll(FRandomStream& Stream, const float (&Weights)[5]);
+}
 
 namespace FNWeapons
 {

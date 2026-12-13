@@ -108,6 +108,8 @@ protected:
 	void RespawnInMatch(TWeakObjectPtr<AController> Controller);
 	bool PickRespawnTransform(FTransform& Out) const;
 	void SpawnLoot(int32 Seed);
+	/** Chance that a generated town house gets a loot chest each match. */
+	UPROPERTY(EditDefaultsOnly, Category="FallNight|Loot") float ChestChancePerHouse = 0.4f;
 	void StartZone();
 	void SetupZonePhase(int32 Index, const FVector& FromCenter, float FromRadius);
 	void TickZone();

@@ -284,3 +284,25 @@ Patrick så at figuren gled i -8. Årsakene, funnet på video og med målinger:
 - **Nye lokale testkommandoer (påvirker bare egen klient):** `FNGrip <våpen> x y z pitch yaw roll`, `FNLeftGrip <våpen> x y z`, `FNHandDump` (hånd- og fingerbein i våpenrom), `fn.LeftHandIK 0/1`. `FNDebugWatch` filmer egen figur når det ikke finnes andre spillere, og ser vannrett på figuren i kameraets høyde.
 - **Testet:** `-game` på Sildholmen, bilder fra begge sider av alle fem våpen i hofte og rifle/pistol/hagle i sikte. Før/etter-bilder: `Saved/AnimReview/grep_foer_20261209.png`, `grep_etter_20261209.png`.
 - **Ikke testet:** under skudd- og jogganimasjon, crouch med våpen fra siden, i pakket build, kvinnelige figurer.
+
+## Hav og versjon 11.12.2026
+- **Havet manglet:** `Hav` i `L_FN_Sildholmen` var `/Engine/BasicShapes/Plane` (1 m) skalert 60 × 60, altså 60 m, og lå under midten av øya. Skala satt til 10000 × 10000 (10 km), uten skygge. Lagret med Python-commandlet (`EditorLoadingAndSavingUtils.save_map`). Sjekket i `-game` fra luften over havet.
+- `FN_PLAYTEST_VERSION` satt til `PT-2026.12.11-1` (builden 09.12 viste fortsatt `PT-2026.12.05-1`).
+
+## Trapper, våpen og ytelse 11.12.2026 (build PT-2026.12.11-1, pakket til Playtest_Staging)
+- **Trapper:** gesimsen under taket i alle genererte hus (`island3.py building()`) var én hel plate som stengte trappeåpningen, så siste trapp opp til taket var blokkert. Nå er gesimsen en ring. Husene er bygd på nytt som `SM_FN_Oy3c_Bygg_*` (`Saved/Playtest/island/regen3c.py`, samme mål som Oy3b) og byttet på 203 aktører. To sentrumshus som sto inni industrihallene (-10000,-13600 og -8000,-13600) er fjernet med lysene sine, og 18 gangbroer som lå over takåpninger er fjernet.
+- **Testet:** `FNStairTest` (ny testkommando) går figuren opp alle 529 trappeløp: 529/529 OK (før: siste trapp feilet i alle hus).
+- **Lading:** venstre hånd følger våpenet under lading (grep → magasin → ned → magasin → grep) i stedet for å henge i lufta.
+- **Ytelse:** FPS-tak 144 som standard og for eksisterende innstillinger med «ubegrenset» (`SettingsRevision`); ResolutionQuality under 25 settes til 100. Flytur i pakket build, 1080p Epic: snitt 7,4 ms per bilde, maks 12,4 ms, spillogikk 3,5 ms, ingen spikes utenom én teleport-hitch.
+- **Testkommandoer:** `FNFlyTour`, `-FNFlyTour -FNFlyTourQuit`, `FNStairTest`, `FNDebugMove`, `FNDebugShoot`, `FNDebugReload`, `FNDebugTeleport`.
+- Unity-bygg er slått av for spillmodulen (`bUseUnity = false`), fordi flere filer har like navn i anonyme navnerom.
+- **Ikke gjort:** pistolen holdes høyt med strake armer også ved sprint (Lyra-animasjonen), og det krever endring i ABP-en.
+
+## Våpenvinkel, sjeldenhet og lootkister 11.12.2026 kveld (fortsatt PT-2026.12.11-1, pakket til Playtest_Staging)
+- **Kolben gjennom armen:** Starter Pack-hofteposen holder høyre underarm over kolben. Langvåpnene vris derfor `HipTilt` (0, 20, -6) rundt grepet (`HipTiltPivot`) når man ikke sikter, og går mykt tilbake til rett grep ved sikte (`AFNCharacter::UpdateWeaponTilt`). Testkommando: `FNHipTilt p y r`.
+- **Sjeldenhet (`EFNRarity`):** Common, Uncommon, Rare, Epic, Legendary (grå, grønn, blå, lilla, gull). Skade x1,00–1,21, spredning x1,00–0,80 (`FNRarity`). Lagres i våpenspor og pickup, og følger med ved bytte og når noen dør. Gulv-loot vektes 45/30/17/6/2, høynivåpunkter 25/35/25/11/4.
+- **Våpen på bakken** lyser i sjeldenhetsfargen (punktlys, maks 35 m). Navnet viser sjeldenheten, og HUD-en farger våpennavn og spor.
+- **Lootkister (`AFNLootChest`):** Synty-militærkasse med lokk på hengsel, pulserende gyllen glød. «ÅPNE KISTE» med E. Gir våpen (aldri grått; 40/35/18/7 for grønn/blå/lilla/gull), ammo til våpenet og 2 skjoldceller eller 1 medkit. Lokket åpnes på alle klienter.
+- **Flere loot-steder:** ved kampstart får hvert generert hus 60 % sjanse for gulv-loot per etasje og 40 % sjanse for en kiste (`ChestChancePerHouse`) mot innerveggen i en tilfeldig etasje (`FNBuildings`, felles hustabell). Typisk kamp: ca. 320 nye punkter og 75–85 kister, ca. 850–900 pickups totalt.
+- **Testet:** `-game` (kister åpnes, loot med riktig glød) og pakket build (85 kister, 854 pickups, ingen lastefeil). HUD-teksten er ikke bekreftet på bilde (UMG vises ikke i skjermbilder).
+- Testkommandoer: `FNDebugGoChest n`, `FNDebugInteract`, `FNDebugSkin n`.
