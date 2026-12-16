@@ -28,9 +28,16 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="FallNight") float LadderClimbSpeed = 220.f;
 
+	/** Sky drop at match start / respawn: capped fall speed and fast, fully steerable glide until the first landing.
+	 *  Set from AFNCharacter::bDeploying (replicated) on every machine, so client prediction and server agree. */
+	bool bDeploying = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="FallNight|Deploy") float DeployFallSpeed = 1300.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="FallNight|Deploy") float DeployGlideSpeed = 1500.f;
+
 	virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
 
 	virtual float GetMaxSpeed() const override;
+	virtual FVector NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const override;
 	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
 	virtual class FNetworkPredictionData_Client* GetPredictionData_Client() const override;
 

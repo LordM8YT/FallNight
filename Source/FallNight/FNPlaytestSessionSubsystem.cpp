@@ -10,6 +10,7 @@
 #include "Online/OnlineSessionNames.h"
 #include "OnlineSubsystem.h"
 #include "OnlineSubsystemUtils.h"
+#include "OnlineSubsystemNames.h"
 #include "Interfaces/OnlineSessionInterface.h"
 #include "FNVersion.h"
 #include "HAL/FileManager.h"
@@ -81,6 +82,71 @@ void UFNPlaytestSessionSubsystem::HostPlaytestSession()
 	bCreatePending = true;
 
 	ReportStatus(TEXT("Creating Steam match..."));
+}
+
+void UFNPlaytestSessionSubsystem::QuickPlay()
+{
+	if (bQuickPlay || bCreatePending)
+	{
+		ReportStatus(TEXT("Already looking for a match... please wait."));
+		return;
+	}
+	IOnlineSubsystem* OSS = Online::GetSubsystem(GetWorld());
+	if (!OSS || OSS->GetSubsystemName() != STEAM_SUBSYSTEM || !OSS->GetSessionInterface().IsValid())
+	{
+		QuickPlayHostLocal(TEXT("Steam is not running"));
+		return;
+	}
+	bQuickPlay = true;
+	bSearchFinished = false;
+	UE_LOG(LogTemp, Display, TEXT("FNSession: QuickPlay - searching for an open match first."));
+	FindAndJoinPlaytestSession();
+	// The completion callback may already have run (synchronous failure) and handled it; only act if the search never started.
+	if (bQuickPlay && !bSearchFinished && !bCreatePending && !FindSessionsCompleteHandle.IsValid())
+	{
+		// The search could not even start: host instead.
+		QuickPlayHostSteam();
+	}
+}
+
+void UFNPlaytestSessionSubsystem::QuickPlayHostSteam()
+{
+	UE_LOG(LogTemp, Display, TEXT("FNSession: QuickPlay - no open match, hosting a new Steam match."));
+	ReportStatus(TEXT("No open match found - starting a new one. Friends can join you from the Steam friends list."));
+	SessionInterface = Online::GetSubsystem(GetWorld()) ? Online::GetSubsystem(GetWorld())->GetSessionInterface() : nullptr;
+	if (SessionInterface.IsValid() && SessionInterface->GetNamedSession(NAME_GameSession))
+	{
+		// An old session (earlier attempt) blocks a new one: destroy it, then host when Steam confirms.
+		TWeakObjectPtr<UFNPlaytestSessionSubsystem> Weak(this);
+		TSharedRef<FDelegateHandle> Handle = MakeShared<FDelegateHandle>();
+		*Handle = SessionInterface->AddOnDestroySessionCompleteDelegate_Handle(FOnDestroySessionCompleteDelegate::CreateLambda(
+			[Weak, Handle](FName, bool)
+			{
+				if (Weak.IsValid() && Weak->SessionInterface.IsValid())
+				{
+					Weak->SessionInterface->ClearOnDestroySessionCompleteDelegate_Handle(*Handle);
+					Weak->HostPlaytestSession();
+				}
+			}));
+		SessionInterface->DestroySession(NAME_GameSession);
+		return;
+	}
+	HostPlaytestSession();
+	if (!bCreatePending && bQuickPlay)
+	{
+		QuickPlayHostLocal(TEXT("Steam could not create a match"));
+	}
+}
+
+void UFNPlaytestSessionSubsystem::QuickPlayHostLocal(const FString& Why)
+{
+	bQuickPlay = false;
+	UE_LOG(LogTemp, Display, TEXT("FNSession: QuickPlay - hosting a local match (%s)."), *Why);
+	ReportStatus(FString::Printf(TEXT("%s - starting a local match. Friends can join with JOIN BY IP (UDP 7777)."), *Why));
+	if (UWorld* World = GetWorld())
+	{
+		UGameplayStatics::OpenLevel(World, FName(PlaytestMap), true, TEXT("listen"));
+	}
 }
 
 void UFNPlaytestSessionSubsystem::FindAndJoinPlaytestSession()
@@ -156,6 +222,11 @@ void UFNPlaytestSessionSubsystem::OnCreateSessionComplete(FName SessionName, boo
 		{
 			SessionInterface->DestroySession(NAME_GameSession);
 		}
+		if (bQuickPlay)
+		{
+			QuickPlayHostLocal(TEXT("Steam could not create a match lobby"));
+			return;
+		}
 		ReportStatus(TEXT("Steam could not create the match lobby. Check that Steam is online (Steam > Go Online) and not logged in somewhere else (for example steamcmd), then try again. Without Steam: use HOST BY IP."));
 		return;
 	}
@@ -167,6 +238,7 @@ void UFNPlaytestSessionSubsystem::OnCreateSessionComplete(FName SessionName, boo
 		return;
 	}
 
+	bQuickPlay = false;
 	ReportStatus(TEXT("Steam match is ready. Starting the map..."));
 	// OpenLevel with "listen" (not seamless ServerTravel): from a standalone game only a full map load starts the
 	// listen server. ServerTravel stayed standalone, so the main menu came back and nobody could join.
@@ -181,8 +253,15 @@ void UFNPlaytestSessionSubsystem::OnFindSessionsComplete(bool bWasSuccessful)
 		SessionInterface->ClearOnFindSessionsCompleteDelegate_Handle(FindSessionsCompleteHandle);
 	}
 
+	FindSessionsCompleteHandle.Reset();
+	bSearchFinished = true;
 	if (!bWasSuccessful || !SessionSearch.IsValid())
 	{
+		if (bQuickPlay)
+		{
+			QuickPlayHostSteam();
+			return;
+		}
 		ReportStatus(TEXT("The Steam search failed. Try again."));
 		return;
 	}
@@ -199,6 +278,11 @@ void UFNPlaytestSessionSubsystem::OnFindSessionsComplete(bool bWasSuccessful)
 			return SearchResult.IsValid() && SearchResult.Session.NumOpenPublicConnections > 0;
 		});
 
+	if (!Result && bQuickPlay)
+	{
+		QuickPlayHostSteam();
+		return;
+	}
 	if (!Result)
 	{
 		ReportStatus(TEXT("No open playtest matches found. Both players need the same game version and Steam online. Tip: the host can invite you from the Steam friends list (Shift+Tab), or use JOIN BY IP."));
@@ -277,6 +361,13 @@ void UFNPlaytestSessionSubsystem::OnJoinSessionComplete(
 	}
 
 	UE_LOG(LogTemp, Display, TEXT("FNSession: JoinSession result %s"), LexToString(Result));
+	if (Result != EOnJoinSessionCompleteResult::Success && bQuickPlay)
+	{
+		// The match we found filled up or closed while we joined: start our own.
+		QuickPlayHostSteam();
+		return;
+	}
+	bQuickPlay = false;
 	if (Result != EOnJoinSessionCompleteResult::Success)
 	{
 		ReportStatus(Result == EOnJoinSessionCompleteResult::SessionIsFull ? TEXT("That match is full.")

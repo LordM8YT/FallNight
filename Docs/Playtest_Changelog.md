@@ -306,3 +306,31 @@ Patrick så at figuren gled i -8. Årsakene, funnet på video og med målinger:
 - **Flere loot-steder:** ved kampstart får hvert generert hus 60 % sjanse for gulv-loot per etasje og 40 % sjanse for en kiste (`ChestChancePerHouse`) mot innerveggen i en tilfeldig etasje (`FNBuildings`, felles hustabell). Typisk kamp: ca. 320 nye punkter og 75–85 kister, ca. 850–900 pickups totalt.
 - **Testet:** `-game` (kister åpnes, loot med riktig glød) og pakket build (85 kister, 854 pickups, ingen lastefeil). HUD-teksten er ikke bekreftet på bilde (UMG vises ikke i skjermbilder).
 - Testkommandoer: `FNDebugGoChest n`, `FNDebugInteract`, `FNDebugSkin n`.
+
+## Lobby, sky drop og quick play 16.12.2026 (build PT-2026.12.16-1, branch `playtest-polish-20261216`)
+
+**Kritisk fiks (P0):**
+- **Respawn som ble nektet, hengte kampen:** når Gjenoppstand var over (eller ingen respawn-plass fantes), ble spilleren stående som «i live» uten figur. Kampen kunne da ikke slutte, eller en spiller uten kropp kunne vinne. Nå blir spilleren eliminert med riktig plassering (`EliminateWaitingPlayer`). Når respawn slås av midt i en sonefase, elimineres alle som venter (`EliminateAllWaitingPlayers`).
+
+**Nytt:**
+- **Ventelobby (Fortnite-stil, `UFNLobbyWidget`):** kamera foran egen figur, partyliste med READY / NOT READY, INVITE FRIENDS (Steam-overlay), WARM UP (lukker lobbyen så du kan teste våpen), MENU & SETTINGS, LEAVE, antrekksvelger og en stor PLAY-knapp som blir grønn READY. Nedtellingen starter først når alle har trykket PLAY (og minst `MinPlayersToStart` er med). Den avbrytes hvis noen trekker seg. Verten har «HOST: START NOW». Pausemenyen har «BACK TO LOBBY SCREEN». Skjules med `-FNAutoTest` og `-NoLobby`.
+- **PLAY AGAIN / RETURN TO LOBBY** på resultatskjermen, med topp 6-tavle (plassering, kills, skade) når det er flere enn én spiller. PLAY AGAIN = klar til neste runde. Lobbyen åpnes tidligere når alle har valgt (minst `MinResultsSeconds` = 4 s).
+- **Quick play:** PLAY i hovedmenyen søker etter en Steam-kamp og blir med. Finnes ingen (eller søk eller join feiler), hostes en ny automatisk. Uten Steam hostes en lokal listen-kamp. De gamle valgene ligger under MORE PLAY OPTIONS.
+- **Hopp fra himmelen:** alle starter 200 m over spawnpunktet (`DeployHeight`) og styrer fallet med WASD (maks 13 m/s ned, 15 m/s glid). Respawn skjer fra 90 m. HUD-en viser høyde og «DROPPING IN». Kameraet er lenger bak under fallet. Av i `-FNAutoTest`.
+- **Antrekket huskes** (`PreferredSkin` i GameUserSettings, kopieres mellom kamper). Før fikk man nytt tilfeldig antrekk ved hver spawn.
+- **Små lobbyer:** stormen formes etter 75 s med få spillere (`ZoneSmallLobbyFormSeconds`), skalert opp mot full tid for full lobby.
+- **F8-panelet er lesbart:** mørkt kort midt på skjermen med dempet bakgrunn, NotoSans 13–16 pt, lys tekst, stripete rader, mørkt tekstfelt med lys skrift og større knapper.
+- **Testkommandoer:** `FNReady 0/1`, `FNPostMatch 1/2`, `FNQuickPlay`, `FNFeedback` (åpner og lukker F8).
+- Lobbyens statuslinje og hint ligger ikke lenger oppå hverandre.
+
+**Testet (editor `-game`, én instans, `-nosteam`):**
+- Lobby → PLAY/READY → nedtelling starter først etter READY (logg: «Player 1 is ready» → Countdown).
+- Fallet fra ~210 m, 13 m/s ned, glid 15 m/s med W. Landet etter ca. 15 s.
+- FNEnd → resultatskjerm → PLAY AGAIN → tilbake i lobbyen etter 4 s med READY på. F8-panelet åpnes og lukkes.
+- Quick play fra hovedmenyen uten Steam → «hosting a local match» → `?listen` → lobby. READY av og på.
+- Skjermbilder: `Saved/Screenshots` (flyt), TikTok-råopptak i `Saved/Trailer/TikTok_raw`.
+
+**Ikke testet:**
+- To eller flere spillere: party-lista, at nedtellingen venter på alle, scoreboardet, `-FNAutoTest`-selvtesten (trenger flere UE-instanser samtidig).
+- Quick play med Steam (søk → join, og to venner som trykker samtidig kan ende med hver sin kamp).
+- INVITE FRIENDS i Steam-overlay og pakket build med Steam.

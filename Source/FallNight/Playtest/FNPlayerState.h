@@ -24,6 +24,13 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category="Match") float RespawnAtServerTime = 0.f;
 	UPROPERTY(Replicated, BlueprintReadOnly, Category="Match") int32 Deaths = 0;
 
+	/** Lobby: pressed PLAY. The countdown starts when everyone is ready (or the host forces it). */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Lobby") bool bReady = false;
+	/** End screen choice: 0 none yet, 1 play again (ready in the next lobby), 2 return to lobby (not ready). */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Lobby") uint8 PostMatchChoice = 0;
+	/** Chosen skin index (sticky across rounds and respawns). -1 = not chosen yet. */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Lobby") int32 PreferredSkin = -1;
+
 	/** Server only. */
 	void ResetForMatch(bool bInMatch);
 

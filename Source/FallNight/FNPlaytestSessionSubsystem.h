@@ -27,6 +27,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Playtest")
 	void FindAndJoinPlaytestSession();
 
+	/** Main menu PLAY: join an open FallNight match if Steam finds one, otherwise host a new one. Without Steam
+	 *  (or if Steam cannot create a lobby) it hosts a local listen server so the player always ends up in a lobby. */
+	UFUNCTION(BlueprintCallable, Category="Playtest")
+	void QuickPlay();
+	bool IsQuickPlayRunning() const { return bQuickPlay; }
+
 	UFUNCTION(BlueprintCallable, Category="Playtest")
 	void JoinServerByAddress(const FString& Address);
 
@@ -63,6 +69,11 @@ private:
 	FDelegateHandle CreateSessionCompleteHandle;
 	/** A create is in flight; a second HOST press must not tear it down. */
 	bool bCreatePending = false;
+	/** QuickPlay in progress: a failed search/join hosts instead, a failed Steam host falls back to an IP host. */
+	bool bQuickPlay = false;
+	bool bSearchFinished = false;
+	void QuickPlayHostSteam();
+	void QuickPlayHostLocal(const FString& Why);
 	FDelegateHandle FindSessionsCompleteHandle;
 	FDelegateHandle JoinSessionCompleteHandle;
 };

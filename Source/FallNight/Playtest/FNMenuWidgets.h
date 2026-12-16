@@ -129,6 +129,36 @@ protected:
 	UPROPERTY() TObjectPtr<UFNSettingsWidget> Settings;
 };
 
+/** Fortnite-style lobby screen shown in the warm-up phase: party list with READY state, big PLAY button,
+ *  skin picker, invite friends, warm up and leave. The camera looks at your own character (AFNBRPlayerController). */
+UCLASS()
+class FALLNIGHT_API UFNLobbyWidget : public UFNMenuBase
+{
+	GENERATED_BODY()
+
+protected:
+	virtual void BuildMenu() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
+	void Refresh();
+
+	UPROPERTY() TObjectPtr<UVerticalBox> PartyList;
+	UPROPERTY() TObjectPtr<UTextBlock> PartyTitle;
+	UPROPERTY() TObjectPtr<UTextBlock> StatusText;
+	UPROPERTY() TObjectPtr<UTextBlock> CountdownText;
+	UPROPERTY() TObjectPtr<UTextBlock> SkinText;
+	UPROPERTY() TObjectPtr<UTextBlock> InfoText;
+	UPROPERTY() TObjectPtr<UFNMenuButton> PlayButton;
+	UPROPERTY() TObjectPtr<UTextBlock> PlaySub;
+	UPROPERTY() TObjectPtr<UFNMenuButton> StartNowButton;
+	FString PartySignature;
+	float NextRefresh = 0.f;
+	float InfoUntil = 0.f;
+	bool bShownReady = false;
+	bool bReadyPending = false;
+	float ReadyPendingUntil = 0.f;
+};
+
 UCLASS()
 class FALLNIGHT_API UFNPauseMenuWidget : public UFNMenuBase
 {

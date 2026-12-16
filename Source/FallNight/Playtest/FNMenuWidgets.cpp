@@ -9,6 +9,7 @@
 #include "FNVersion.h"
 #include "FNFeedback.h"
 #include "FNGameState.h"
+#include "FNPlayerState.h"
 #include "Misc/Paths.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -540,7 +541,13 @@ void UFNMainMenuWidget::BuildMenu()
 	// Main page.
 	UVerticalBox* Main = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("MainPage"));
 	MainPage = Main;
-	Button(Main, FNLoc(TEXT("PLAY"), TEXT("SPILL")), [this]() { ShowPage(1); }, true, 400.f);
+	// PLAY = quick play: join an open match if there is one, otherwise host one. No choices needed.
+	Button(Main, FNLoc(TEXT("PLAY"), TEXT("SPILL")), [this]()
+	{
+		SetStatus(FNLoc(TEXT("Looking for a match..."), TEXT("Ser etter en kamp...")));
+		if (UFNPlaytestSessionSubsystem* S = GetGameInstance()->GetSubsystem<UFNPlaytestSessionSubsystem>()) { S->QuickPlay(); }
+	}, true, 400.f);
+	Button(Main, FNLoc(TEXT("MORE PLAY OPTIONS"), TEXT("FLERE SPILLEVALG")), [this]() { ShowPage(1); }, false, 400.f);
 	Button(Main, FNLoc(TEXT("SETTINGS"), TEXT("INNSTILLINGER")), [this]() { OpenSettings(); }, true, 400.f);
 	Button(Main, FNLoc(TEXT("FEEDBACK & DISCORD"), TEXT("TILBAKEMELDING & DISCORD")), [this]() { ShowPage(2); }, true, 400.f);
 	Button(Main, FNLoc(TEXT("QUIT"), TEXT("AVSLUTT")), [this]()
@@ -747,6 +754,10 @@ void UFNPauseMenuWidget::BuildMenu()
 			if (AFNBRPlayerController* PC = GetBRPC()) { PC->SetPauseMenuOpen(false); PC->FNStart(); }
 		}, true, 380.f);
 	}
+	if (GS && (GS->Phase == EFNMatchPhase::WaitingForPlayers || GS->Phase == EFNMatchPhase::Countdown) && GetBRPC() && !GetBRPC()->IsLobbyOpen())
+	{
+		Button(Col, FNLoc(TEXT("BACK TO LOBBY SCREEN"), TEXT("TILBAKE TIL LOBBYEN")), [this]() { if (AFNBRPlayerController* PC = GetBRPC()) PC->OpenLobbyScreen(); }, true, 380.f);
+	}
 	Button(Col, FNLoc(TEXT("LEAVE MATCH"), TEXT("FORLAT KAMPEN")), [this]() { if (AFNBRPlayerController* PC = GetBRPC()) PC->LeaveMatch(); }, true, 380.f);
 	Button(Col, FNLoc(TEXT("QUIT GAME"), TEXT("AVSLUTT SPILLET")), [this]()
 	{
@@ -862,4 +873,241 @@ FReply UFNSettingsWidget::NativeOnPreviewMouseButtonDown(const FGeometry& InGeom
 		return FReply::Handled();
 	}
 	return Super::NativeOnPreviewMouseButtonDown(InGeometry, InMouseEvent);
+}
+
+// ---------------------------------------------------------------- lobby screen
+
+namespace
+{
+	const FLinearColor PlayIdle(0.86f, 0.42f, 0.06f, 1.f);
+	const FLinearColor ReadyCol(0.14f, 0.52f, 0.24f, 1.f);
+	const FLinearColor ReadyText(0.45f, 0.95f, 0.55f, 1.f);
+
+	void StyleBig(UFNMenuButton* Btn, const FLinearColor& Normal)
+	{
+		FButtonStyle Style = Btn->GetStyle();
+		Style.Normal = ColorBrush(Normal);
+		Style.Hovered = ColorBrush(FLinearColor(FMath::Min(Normal.R * 1.15f + .08f, 1.f), FMath::Min(Normal.G * 1.15f + .08f, 1.f), FMath::Min(Normal.B * 1.15f + .08f, 1.f), 1.f));
+		Style.NormalPadding = FMargin(10.f, 6.f);
+		Style.PressedPadding = Style.NormalPadding;
+		Btn->SetStyle(Style);
+	}
+}
+
+void UFNLobbyWidget::BuildMenu()
+{
+	SetIsFocusable(true);
+
+	// Darker left side so the text reads over the island; the character stands on the right.
+	UImage* Shade = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("Shade"));
+	Shade->SetColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, .42f));
+	PlaceFill(Shade, FAnchors(0.f, 0.f, .36f, 1.f), FMargin(0));
+	UImage* Bottom = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("BottomShade"));
+	Bottom->SetColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, .35f));
+	PlaceFill(Bottom, FAnchors(0.f, 1.f, 1.f, 1.f), FMargin(0, -70.f, 0, 0));
+
+	// Title.
+	UVerticalBox* TitleBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("TitleBox"));
+	TitleBox->AddChildToVerticalBox(Text(TEXT("FALLNIGHT"), 54, Bone, true, true));
+	TitleBox->AddChildToVerticalBox(Text(FString::Printf(TEXT("%s  \u00B7  %s"), *FNLoc(TEXT("PLAYTEST LOBBY"), TEXT("PLAYTEST-LOBBY")), FN_PLAYTEST_VERSION), 14, Accent, true));
+	Place(TitleBox, FVector2D(0.f, 0.f), FVector2D(0.f, 0.f), FVector2D(60.f, 44.f));
+
+	// Party.
+	UBorder* PartyPanel = Panel(PanelCol, FMargin(20.f, 16.f, 20.f, 18.f));
+	UVerticalBox* PV = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("PartyV"));
+	PartyPanel->SetContent(Sized(PV, 360.f, 0.f));
+	PartyTitle = Text(TEXT("PARTY"), 18, Bone, true, true);
+	PV->AddChildToVerticalBox(PartyTitle)->SetPadding(FMargin(0, 0, 0, 10));
+	PartyList = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("PartyList"));
+	PV->AddChildToVerticalBox(PartyList)->SetPadding(FMargin(0, 0, 0, 14));
+	Button(PV, FNLoc(TEXT("INVITE FRIENDS"), TEXT("INVITER VENNER")), [this]()
+	{
+		FString Reason;
+		if (AFNBRPlayerController* PC = GetBRPC(); PC && !PC->LobbyInviteFriends(Reason))
+		{
+			InfoText->SetText(FText::FromString(Reason));
+			InfoUntil = GetWorld()->GetRealTimeSeconds() + 7.f;
+		}
+	}, false, 360.f);
+	Button(PV, FNLoc(TEXT("WARM UP (TRY THE GUNS)"), TEXT("VARM OPP (PRØV VÅPNENE)")), [this]() { if (AFNBRPlayerController* PC = GetBRPC()) PC->LobbyWarmUp(); }, false, 360.f);
+	Button(PV, FNLoc(TEXT("MENU & SETTINGS (ESC)"), TEXT("MENY OG INNSTILLINGER (ESC)")), [this]() { if (AFNBRPlayerController* PC = GetBRPC()) PC->SetPauseMenuOpen(true); }, false, 360.f);
+	Button(PV, FNLoc(TEXT("LEAVE"), TEXT("FORLAT")), [this]() { if (AFNBRPlayerController* PC = GetBRPC()) PC->LeaveMatch(); }, false, 360.f);
+	Place(PartyPanel, FVector2D(0.f, .5f), FVector2D(0.f, .5f), FVector2D(60.f, 40.f));
+
+	InfoText = Text(FString(), 13, Accent, true);
+	InfoText->SetAutoWrapText(true);
+	Place(Sized(InfoText, 400.f, 0.f), FVector2D(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(60.f, -96.f));
+
+	// Countdown.
+	CountdownText = Text(FString(), 40, Accent, true, true);
+	CountdownText->SetJustification(ETextJustify::Center);
+	CountdownText->SetVisibility(ESlateVisibility::Collapsed);
+	Place(CountdownText, FVector2D(.5f, 0.f), FVector2D(.5f, 0.f), FVector2D(0.f, 56.f));
+
+	// Skin picker + PLAY, bottom right.
+	UVerticalBox* PlayBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("PlayBox"));
+	UHorizontalBox* SkinRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("SkinRow"));
+	Button(SkinRow, TEXT("<"), [this]() { if (AFNBRPlayerController* PC = GetBRPC()) PC->LobbyCycleSkin(-1); }, false, 44.f);
+	SkinText = Text(TEXT("SOLDIER"), 18, Bone, true, true);
+	SkinText->SetJustification(ETextJustify::Center);
+	UHorizontalBoxSlot* SkinSlot = SkinRow->AddChildToHorizontalBox(Sized(SkinText, 268.f, 0.f));
+	SkinSlot->SetVerticalAlignment(VAlign_Center);
+	SkinSlot->SetPadding(FMargin(0, 0, 8.f, 0));
+	Button(SkinRow, TEXT(">"), [this]() { if (AFNBRPlayerController* PC = GetBRPC()) PC->LobbyCycleSkin(1); }, false, 44.f);
+	PlayBox->AddChildToVerticalBox(Text(FNLoc(TEXT("OUTFIT"), TEXT("ANTREKK")), 12, Muted, true))->SetHorizontalAlignment(HAlign_Center);
+	PlayBox->AddChildToVerticalBox(SkinRow)->SetPadding(FMargin(0, 4, 0, 14));
+
+	PlayButton = Button(nullptr, TEXT("PLAY"), [this]()
+	{
+		const AFNPlayerState* PS = GetOwningPlayerState<AFNPlayerState>();
+		const bool bNow = bReadyPending ? bShownReady : (PS && PS->bReady);
+		bShownReady = !bNow;
+		bReadyPending = true;
+		ReadyPendingUntil = GetWorld()->GetRealTimeSeconds() + 1.5f;
+		if (AFNBRPlayerController* PC = GetBRPC()) { PC->ServerSetReady(!bNow); }
+		Refresh();
+	}, true);
+	PlayButton->Label->SetFont(Font(38, true, true));
+	PlayButton->Label->SetJustification(ETextJustify::Center);
+	if (UButtonSlot* BS = Cast<UButtonSlot>(PlayButton->Label->Slot)) { BS->SetHorizontalAlignment(HAlign_Center); }
+	StyleBig(PlayButton, PlayIdle);
+	PlayBox->AddChildToVerticalBox(Sized(PlayButton, 380.f, 92.f));
+	PlaySub = Text(FString(), 13, Muted, true);
+	PlaySub->SetJustification(ETextJustify::Center);
+	PlayBox->AddChildToVerticalBox(PlaySub)->SetPadding(FMargin(0, 8, 0, 0));
+	StartNowButton = Button(PlayBox, FNLoc(TEXT("HOST: START NOW"), TEXT("VERT: START NÅ")), [this]() { if (AFNBRPlayerController* PC = GetBRPC()) PC->FNStart(); }, false, 380.f);
+	if (UVerticalBoxSlot* SS = Cast<UVerticalBoxSlot>(StartNowButton->GetParent() ? StartNowButton->GetParent()->Slot : StartNowButton->Slot)) { SS->SetPadding(FMargin(0, 10, 0, 0)); }
+	Place(PlayBox, FVector2D(1.f, 1.f), FVector2D(1.f, 1.f), FVector2D(-60.f, -92.f));
+
+	// Status line + hint.
+	StatusText = Text(FString(), 16, Bone, true);
+	StatusText->SetJustification(ETextJustify::Center);
+	// Status above the hint, both centred, so neither runs into the other or the F8 badge in the bottom-left corner.
+	Place(StatusText, FVector2D(.5f, 1.f), FVector2D(.5f, 1.f), FVector2D(0.f, -50.f));
+	UTextBlock* Hint = Text(FNLoc(TEXT("Everyone presses PLAY to start. You drop in from the sky - steer with WASD and land where you want."),
+		TEXT("Alle trykker PLAY for å starte. Du hopper ut fra himmelen - styr med WASD og land der du vil.")), 12, Muted, false);
+	Hint->SetJustification(ETextJustify::Center);
+	Place(Hint, FVector2D(.5f, 1.f), FVector2D(.5f, 1.f), FVector2D(0.f, -22.f));
+
+	Refresh();
+}
+
+FReply UFNLobbyWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	if (InKeyEvent.GetKey() == EKeys::Escape)
+	{
+		if (AFNBRPlayerController* PC = GetBRPC()) { PC->SetPauseMenuOpen(true); }
+		return FReply::Handled();
+	}
+	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
+}
+
+void UFNLobbyWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	if (GetWorld() && GetWorld()->GetRealTimeSeconds() >= NextRefresh)
+	{
+		NextRefresh = GetWorld()->GetRealTimeSeconds() + .2f;
+		Refresh();
+	}
+}
+
+void UFNLobbyWidget::Refresh()
+{
+	const UWorld* W = GetWorld();
+	const AFNGameState* GS = W ? W->GetGameState<AFNGameState>() : nullptr;
+	const AFNPlayerState* PS = GetOwningPlayerState<AFNPlayerState>();
+	const AFNBRPlayerController* PC = GetBRPC();
+	if (!GS || !PartyList)
+	{
+		return;
+	}
+	const float Now = W->GetRealTimeSeconds();
+
+	// Party list (rebuilt only when names or ready states change).
+	struct FRow { FString Name; bool bReady; bool bMe; };
+	TArray<FRow> Rows;
+	int32 ReadyCount = 0;
+	for (const APlayerState* P : GS->PlayerArray)
+	{
+		const AFNPlayerState* FP = Cast<AFNPlayerState>(P);
+		if (!FP)
+		{
+			continue;
+		}
+		Rows.Add({ FP->GetPlayerName(), FP->bReady, FP == PS });
+		ReadyCount += FP->bReady ? 1 : 0;
+	}
+	Rows.Sort([](const FRow& A, const FRow& B) { return A.bMe != B.bMe ? A.bMe : A.Name < B.Name; });
+	FString Sig;
+	for (const FRow& R : Rows) { Sig += R.Name + (R.bReady ? TEXT("|1;") : TEXT("|0;")); }
+	if (Sig != PartySignature)
+	{
+		PartySignature = Sig;
+		PartyList->ClearChildren();
+		const int32 Shown = FMath::Min(Rows.Num(), 10);
+		for (int32 i = 0; i < Shown; ++i)
+		{
+			UHorizontalBox* HB = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), *FString::Printf(TEXT("Row%d"), ++NameCounter));
+			UTextBlock* N = Text(Rows[i].Name.Left(22).ToUpper(), 15, Rows[i].bMe ? Accent : Bone, true);
+			HB->AddChildToHorizontalBox(N)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			UTextBlock* St = Text(Rows[i].bReady ? FNLoc(TEXT("READY"), TEXT("KLAR")) : FNLoc(TEXT("NOT READY"), TEXT("IKKE KLAR")), 12, Rows[i].bReady ? ReadyText : Muted, true);
+			HB->AddChildToHorizontalBox(St)->SetVerticalAlignment(VAlign_Center);
+			PartyList->AddChildToVerticalBox(HB)->SetPadding(FMargin(0, 0, 0, 6));
+		}
+		if (Rows.Num() > Shown)
+		{
+			PartyList->AddChildToVerticalBox(Text(FString::Printf(TEXT("+ %d"), Rows.Num() - Shown), 13, Muted, true));
+		}
+	}
+	const int32 MaxPlayers = GS->MaxPlayers > 0 ? GS->MaxPlayers : FMath::Max(Rows.Num(), GS->MinPlayersToStart);
+	PartyTitle->SetText(FText::FromString(FString::Printf(TEXT("%s  %d / %d"), *FNLoc(TEXT("PARTY"), TEXT("GRUPPE")), Rows.Num(), MaxPlayers)));
+
+	// PLAY / READY.
+	if (bReadyPending && (Now > ReadyPendingUntil || (PS && PS->bReady == bShownReady)))
+	{
+		bReadyPending = false;
+	}
+	const bool bReady = bReadyPending ? bShownReady : (PS && PS->bReady);
+	PlayButton->Label->SetText(FText::FromString(bReady ? FNLoc(TEXT("READY"), TEXT("KLAR")) : FNLoc(TEXT("PLAY"), TEXT("SPILL"))));
+	StyleBig(PlayButton, bReady ? ReadyCol : PlayIdle);
+	PlaySub->SetText(FText::FromString(bReady ? FNLoc(TEXT("Waiting for the others  \u00B7  click to cancel"), TEXT("Venter på de andre  \u00B7  klikk for å angre"))
+		: FNLoc(TEXT("Press when you are ready"), TEXT("Trykk når du er klar"))));
+
+	const bool bHost = PC && PC->IsMatchHost();
+	UWidget* StartNowBox = StartNowButton->GetParent() ? static_cast<UWidget*>(StartNowButton->GetParent()) : static_cast<UWidget*>(StartNowButton);
+	StartNowBox->SetVisibility(bHost && GS->Phase == EFNMatchPhase::WaitingForPlayers ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+
+	const AFNCharacter* Char = Cast<AFNCharacter>(GetOwningPlayerPawn());
+	const int32 Skin = PS && PS->PreferredSkin >= 0 ? PS->PreferredSkin : (Char ? Char->SkinIndex : 0);
+	SkinText->SetText(FText::FromString(AFNCharacter::SkinDisplayName(Skin)));
+
+	// Status.
+	FString Status;
+	if (GS->Phase == EFNMatchPhase::Countdown)
+	{
+		CountdownText->SetVisibility(ESlateVisibility::HitTestInvisible);
+		CountdownText->SetText(FText::FromString(FString::Printf(TEXT("%s %d"), *FNLoc(TEXT("MATCH STARTS IN"), TEXT("KAMPEN STARTER OM")), FMath::CeilToInt(GS->GetPhaseSecondsLeft()))));
+		Status = FNLoc(TEXT("Get ready - everyone drops in empty-handed. Loot fast!"), TEXT("Gjør deg klar - alle hopper ut tomhendte. Loot raskt!"));
+	}
+	else
+	{
+		CountdownText->SetVisibility(ESlateVisibility::Collapsed);
+		if (Rows.Num() < GS->MinPlayersToStart)
+		{
+			Status = FString::Printf(TEXT("%s (%d / %d)  \u00B7  %s"), *FNLoc(TEXT("Waiting for players"), TEXT("Venter på spillere")), Rows.Num(), GS->MinPlayersToStart,
+				bHost ? *FNLoc(TEXT("invite friends, or START NOW to play alone"), TEXT("inviter venner, eller START NÅ for å spille alene"))
+				      : *FNLoc(TEXT("invite friends"), TEXT("inviter venner")));
+		}
+		else
+		{
+			Status = FString::Printf(TEXT("%d / %d %s  \u00B7  %s"), ReadyCount, Rows.Num(), *FNLoc(TEXT("ready"), TEXT("klare")),
+				*FNLoc(TEXT("the match starts when everyone presses PLAY"), TEXT("kampen starter når alle har trykket PLAY")));
+		}
+	}
+	StatusText->SetText(FText::FromString(Status));
+	if (Now > InfoUntil)
+	{
+		InfoText->SetText(FText::GetEmpty());
+	}
 }
