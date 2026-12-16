@@ -27,6 +27,9 @@ public:
 	void Init(TFunction<void()> InOnPress);
 	TFunction<void()> OnPress;
 	UPROPERTY() TObjectPtr<UTextBlock> Label;
+	/** Label colour at rest and under the mouse (tabs and slabs differ from the default light-on-dark button). */
+	FLinearColor LabelNormal = FLinearColor::White;
+	FLinearColor LabelHover = FLinearColor::Black;
 
 	UFUNCTION() void HandleClicked();
 	UFUNCTION() void HandleHovered();
@@ -55,6 +58,24 @@ protected:
 	virtual void BuildMenu() {}
 
 	FSlateFontInfo Font(int32 Size, bool bBold = true, bool bDisplay = false) const;
+	/** Barlow Condensed (Black, ExtraBold, Bold, SemiBold); falls back to Noto when the TTFs are missing. LetterSpacing in 1/1000 em. */
+	FSlateFontInfo Display(int32 Size, const TCHAR* Weight = TEXT("Bold"), int32 LetterSpacing = 0) const;
+	UTextBlock* DText(const FString& Value, int32 Size, const FLinearColor& Color, const TCHAR* Weight = TEXT("Bold"), int32 LetterSpacing = 0);
+	class UImage* Fill(const FLinearColor& Color);
+	/** Soft fade in Color: 0 = opaque at the top, 1 = opaque at the bottom, 2 = opaque at the left. */
+	class UImage* Gradient(const FLinearColor& Color, int32 Direction);
+	/** Top navigation tab: text with an underline when active. */
+	UFNMenuButton* TabButton(class UHorizontalBox* Parent, const FString& Label, bool bActive, TFunction<void()> OnPress);
+	void SetActiveTab(int32 Index);
+	/** Big skewed call-to-action plate (PLAY). */
+	UFNMenuButton* SlabButton(const FString& Label, int32 Size);
+	void StyleSlab(UFNMenuButton* Btn, const FLinearColor& FillColor, const FLinearColor& LabelColor);
+	/** Plain text link (no plate). */
+	UFNMenuButton* LinkButton(UPanelWidget* Parent, const FString& Label, TFunction<void()> OnPress, const FLinearColor& Color, int32 Size = 15);
+	/** "[Esc] Back" style key hint. */
+	void KeyHint(class UHorizontalBox* Parent, const FString& Key, const FString& Label);
+	class UHorizontalBox* HBox();
+	class UVerticalBox* VBox();
 	UTextBlock* Text(const FString& Value, int32 Size, const FLinearColor& Color, bool bBold = true, bool bDisplay = false);
 	UBorder* Panel(const FLinearColor& Color, const FMargin& InPadding);
 	UFNMenuButton* Button(UPanelWidget* Parent, const FString& Label, TFunction<void()> OnPress, bool bLarge = true, float Width = 0.f);
@@ -66,6 +87,8 @@ protected:
 	UPROPERTY() TObjectPtr<UCanvasPanel> Root;
 	UPROPERTY() TObjectPtr<UObject> NotoFont;
 	UPROPERTY() TObjectPtr<UObject> OrbitronFont;
+	UPROPERTY() TArray<TObjectPtr<UFNMenuButton>> TabButtons;
+	UPROPERTY() TArray<TObjectPtr<UWidget>> TabUnderlines;
 	int32 NameCounter = 0;
 };
 
@@ -146,6 +169,8 @@ protected:
 	UPROPERTY() TObjectPtr<UTextBlock> PartyTitle;
 	UPROPERTY() TObjectPtr<UTextBlock> StatusText;
 	UPROPERTY() TObjectPtr<UTextBlock> CountdownText;
+	UPROPERTY() TObjectPtr<UWidget> CountdownBox;
+	UPROPERTY() TObjectPtr<UTextBlock> PartyCount;
 	UPROPERTY() TObjectPtr<UTextBlock> SkinText;
 	UPROPERTY() TObjectPtr<UTextBlock> InfoText;
 	UPROPERTY() TObjectPtr<UFNMenuButton> PlayButton;

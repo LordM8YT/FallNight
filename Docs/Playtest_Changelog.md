@@ -334,3 +334,13 @@ Patrick så at figuren gled i -8. Årsakene, funnet på video og med målinger:
 - To eller flere spillere: party-lista, at nedtellingen venter på alle, scoreboardet, `-FNAutoTest`-selvtesten (trenger flere UE-instanser samtidig).
 - Quick play med Steam (søk → join, og to venner som trykker samtidig kan ende med hver sin kamp).
 - INVITE FRIENDS i Steam-overlay og pakket build med Steam.
+
+## Ny meny-UI 16.12.2026 kveld (fortsatt PT-2026.12.16-1, ikke pakket)
+- **Hovedmeny og lobby er tegnet på nytt i AAA-stil:** navigasjonslinje øverst (FALLNIGHT, faner med oransje strek under aktiv fane), myke verlauf over 3D-scenen i stedet for grå bokser, skrått sølvkort med modus og status over en stor skrå PLAY-plate nede til høyre, og tastehint nederst («Esc Tilbake», «F8 Tilbakemelding»).
+- **Palett fra Sildholmen i skumring:** Fjord Ink #122431, Herring Silver #A9B8C2, Sodium Lamp #FF9A2E (bare PLAY, aktiv fane og nedtelling), Sea Fog #EEF1EE, Buoy Red #E0412F (Forlat), Kelp #5CCB8A (Klar).
+- **Skrift:** Barlow Condensed (OFL) erstatter Orbitron. TTF-ene ligger i `Content/Fonts/Barlow`, stages i paken (`DirectoriesToAlwaysStageAsUFS=Fonts`), og fonten bygges ved oppstart (`BarlowFont()` i `FNMenuWidgets.cpp`). Import av font-asset virker ikke i commandlet (Slate-assert).
+- **Hovedmeny:** SILDHOLMEN-tittel, kort beskrivelse, «Nytt i denne builden»-kort. PLAY = quick play. «More ways to play» åpner Steam og IP. FEEDBACK er en egen fane.
+- **Lobby:** gruppe-rader med grønn eller grå kant og «+ INVITE A FRIEND», stor nedtelling øverst i midten, antrekksvelger med ‹ ›, faner for Warm up, Meny og Feedback, INVITE FRIENDS og Leave oppe til høyre. Statusen står i modus-kortet.
+- Settings og pausemenyen får de nye knappene og fargene automatisk.
+- **Testet:** `-game` 1920×1080 (hovedmeny, quick play til lobby, READY, nedtelling og Settings). Bilder i `Saved/Screenshots`.
+- **Ikke testet:** pakket build (fontene fra paken), pausemenyen med det nye utseendet, og hover-tilstander på bilde.
