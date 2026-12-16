@@ -21,17 +21,56 @@ namespace FNFeedback
 {
 	static FString WebhookUrl()
 	{
-		FString Url;
-		GConfig->GetString(TEXT("FallNight.Feedback"), TEXT("DiscordWebhookUrl"), Url, GGameIni);
-		if (Url.IsEmpty())
+		static const TCHAR* Prefix = TEXT("https://discord.com/api/webhooks/");
+		static FString Cached;
+		static bool bLookedUp = false;
+		if (bLookedUp)
 		{
-			// The editor's config cache has not always had this section; read DefaultGame.ini directly as a fallback.
-			FConfigFile File;
-			File.Read(FPaths::ProjectConfigDir() / TEXT("DefaultGame.ini"));
-			File.GetString(TEXT("FallNight.Feedback"), TEXT("DiscordWebhookUrl"), Url);
+			return Cached;
+		}
+
+		FString Url;
+		const TCHAR* Source = TEXT("none");
+		GConfig->GetString(TEXT("FallNight.Feedback"), TEXT("DiscordWebhookUrl"), Url, GGameIni);
+		if (Url.TrimStartAndEnd().StartsWith(Prefix)) { Source = TEXT("GGameIni"); }
+		else
+		{
+			// The config cache does not always carry this custom section (packaged builds); read the
+			// DefaultGame.ini text directly (it is inside the pak) and take the key line ourselves.
+			Url.Reset();
+			FString Text;
+			if (FFileHelper::LoadFileToString(Text, *(FPaths::ProjectConfigDir() / TEXT("DefaultGame.ini"))))
+			{
+				TArray<FString> Lines;
+				Text.ParseIntoArrayLines(Lines);
+				bool bInSection = false;
+				for (FString Line : Lines)
+				{
+					Line.TrimStartAndEndInline();
+					if (Line.StartsWith(TEXT("[")))
+					{
+						bInSection = Line.Equals(TEXT("[FallNight.Feedback]"), ESearchCase::IgnoreCase);
+						continue;
+					}
+					if (bInSection && Line.StartsWith(TEXT("DiscordWebhookUrl="), ESearchCase::IgnoreCase))
+					{
+						Url = Line.RightChop(18).TrimStartAndEnd().TrimQuotes();
+						Source = TEXT("DefaultGame.ini text");
+						break;
+					}
+				}
+			}
+			else
+			{
+				UE_LOG(LogTemp, Warning, TEXT("Feedback: could not read %s"), *(FPaths::ProjectConfigDir() / TEXT("DefaultGame.ini")));
+			}
 		}
 		Url.TrimStartAndEndInline();
-		return Url.StartsWith(TEXT("https://discord.com/api/webhooks/")) ? Url : FString();
+		Cached = Url.StartsWith(Prefix) ? Url : FString();
+		bLookedUp = true;
+		// Never log the URL itself.
+		UE_LOG(LogTemp, Display, TEXT("Feedback: Discord webhook %s (source: %s)."), Cached.IsEmpty() ? TEXT("NOT found") : TEXT("found"), Source);
+		return Cached;
 	}
 
 	bool HasWebhook()
@@ -213,7 +252,7 @@ static FAutoConsoleCommand GFNTestFeedbackWebhook(
 		F.Add({ TEXT("GPU"), FPlatformMisc::GetPrimaryGPUBrand().Left(60) });
 		F.Add({ TEXT("Fun overall"), TEXT("5") });
 		const bool bStarted = FNFeedback::Send(TEXT("TEST - FallNight feedback webhook"),
-			TEXT("TEST message sent from the editor to check that F8 reports reach this channel. No action needed."), F, 0x3498DB);
+			TEXT("TEST message (developer check by Claude) to confirm that F8 reports reach this channel. No action needed."), F, 0x3498DB);
 		UE_LOG(LogTemp, Display, TEXT("FN.TestFeedbackWebhook: request started=%d"), bStarted ? 1 : 0);
 		return false; }), 5.f);
 	}));

@@ -182,7 +182,7 @@ void AFNPlaytestPlayerController::SetPlaytestPanelOpen(bool bIsOpen)
 		return;
 	}
 
-	bShowMouseCursor = bIsOpen;
+	SetShowMouseCursor(bIsOpen);
 	if (bIsOpen)
 	{
 		FInputModeGameAndUI InputMode;
@@ -195,7 +195,7 @@ void AFNPlaytestPlayerController::SetPlaytestPanelOpen(bool bIsOpen)
 	{
 		if (H->GetHudWidget() && H->GetHudWidget()->WantsCursor())
 		{
-			bShowMouseCursor = true;
+			SetShowMouseCursor(true);
 			FInputModeGameAndUI InputMode;
 			InputMode.SetHideCursorDuringCapture(false);
 			SetInputMode(InputMode);
