@@ -148,6 +148,9 @@ protected:
 	void AutoTestFireBurst(int32 PlayerIndex);
 	APlayerController* AutoTestPlayer(int32 Index) const;
 	int32 AutoTestTick = -1;
+	/** -FNRadioTest: scripted test of The Last Transmission instead of the combat script (needs host + 2 clients). */
+	bool bRadioTest = false;
+	void RadioTestStep(int32 T);
 
 	FTimerHandle MatchTimer;
 	FRandomStream ZoneStream;

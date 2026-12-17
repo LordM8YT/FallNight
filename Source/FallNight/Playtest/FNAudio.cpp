@@ -261,6 +261,53 @@ namespace FNAudio
 		PlayAt(World, Pick(TEXT("WhizBys"), TEXT("sfx_AR_Whizbys_Oncoming_Close"), 4), Location, ERange::Whiz, .8f);
 	}
 
+	/** Own radio sound /Game/FallNight/Audio/Radio/<Name>, or nullptr when not imported yet. */
+	static USoundBase* RadioSound(const TCHAR* Name)
+	{
+		static TMap<FString, TObjectPtr<USoundBase>> Cache;
+		if (TObjectPtr<USoundBase>* Found = Cache.Find(Name))
+		{
+			return Found->Get();
+		}
+		USoundBase* S = LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/FallNight/Audio/Radio/%s.%s"), Name, Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (S)
+		{
+			S->AddToRoot();
+		}
+		Cache.Add(Name, S);
+		return S;
+	}
+
+	void RadioIncoming(UWorld* World)
+	{
+		if (USoundBase* S = RadioSound(TEXT("A_FN_Radio_Incoming")))
+		{
+			Play2D(World, S, .8f, 1.f, EFNVolume::Effects);
+			return;
+		}
+		Play2D(World, Pick(TEXT("SFX"), TEXT("Lyra_ControlPoint_CapturedByEnemy_01"), 1, 0), .5f, 1.35f, EFNVolume::Effects);
+	}
+
+	void RadioTransmit(UWorld* World, const FVector& Location)
+	{
+		if (USoundBase* S = RadioSound(TEXT("A_FN_Radio_Transmit")))
+		{
+			PlayAt(World, S, Location, ERange::Impact, 1.f);
+			return;
+		}
+		PlayAt(World, Pick(TEXT("SFX"), TEXT("SFX_Chime_03A"), 1, 0), Location, ERange::Impact, .8f, 1.5f);
+	}
+
+	void RadioPanel(UWorld* World, bool bOpen)
+	{
+		if (USoundBase* S = RadioSound(bOpen ? TEXT("A_FN_Radio_Open") : TEXT("A_FN_Radio_Close")))
+		{
+			Play2D(World, S, .7f, 1.f, EFNVolume::UI);
+			return;
+		}
+		UIClick(World, bOpen);
+	}
+
 	void UIClick(UWorld* World, bool bSelect)
 	{
 		if (bSelect)

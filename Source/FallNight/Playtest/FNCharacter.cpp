@@ -15,6 +15,9 @@
 #include "FNMovementComponent.h"
 #include "FNPickup.h"
 #include "FNLootChest.h"
+#include "FNRadio.h"
+#include "FNRadioTransmitter.h"
+#include "FNBRPlayerController.h"
 #include "FNTracer.h"
 #include "FNPlayerState.h"
 #include "Animation/AnimInstance.h"
@@ -462,7 +465,15 @@ void AFNCharacter::OnReloadPressed()
 void AFNCharacter::OnInteractPressed()
 {
 	UpdateFocusedPickup();
-	if (AFNLootChest* Chest = FocusedChest.Get())
+	if (AFNRadioTransmitter* Radio = FocusedRadio.Get())
+	{
+		// The panel is local; the server checks everything again when the player presses SEND.
+		if (AFNBRPlayerController* PC = Cast<AFNBRPlayerController>(GetController()))
+		{
+			PC->OpenRadioPanel(Radio);
+		}
+	}
+	else if (AFNLootChest* Chest = FocusedChest.Get())
 	{
 		ServerOpenChest(Chest);
 	}
@@ -889,6 +900,29 @@ void AFNCharacter::UpdateFocusedPickup()
 			FocusedPickup = nullptr;
 		}
 	}
+	// Radio transmitters (The Last Transmission): same scoring, only while not sky diving.
+	FocusedRadio = nullptr;
+	if (!bDeploying && !IsDead())
+	{
+		for (TActorIterator<AFNRadioTransmitter> It(GetWorld()); It; ++It)
+		{
+			const FVector Loc = It->GetInteractLocation();
+			const float Dist = FVector::Dist(Me, Loc);
+			if (Dist > InteractRange + 60.f)
+			{
+				continue;
+			}
+			const float Facing = FVector::DotProduct(ViewDir, (Loc - ViewLoc).GetSafeNormal());
+			const float Score = Facing * 2.f + (1.f - Dist / (InteractRange + 60.f)) + 0.15f;
+			if (Facing > 0.4f && Score > BestScore)
+			{
+				BestScore = Score;
+				FocusedRadio = *It;
+				FocusedChest = nullptr;
+				FocusedPickup = nullptr;
+			}
+		}
+	}
 }
 
 void AFNCharacter::ServerOpenChest_Implementation(AFNLootChest* Chest)
@@ -1174,6 +1208,7 @@ void AFNCharacter::ServerFire_Implementation(FVector_NetQuantize CameraStart, FV
 		return;
 	}
 	ServerLastFireTime = WorldNow;
+	FNRadio::NoteGunfire(World, GetActorLocation());
 
 	// The camera must be near the player; otherwise fall back to the eyes.
 	FVector CamStart = CameraStart;

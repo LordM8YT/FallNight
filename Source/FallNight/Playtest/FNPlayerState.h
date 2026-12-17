@@ -31,6 +31,11 @@ public:
 	/** Chosen skin index (sticky across rounds and respawns). -1 = not chosen yet. */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category="Lobby") int32 PreferredSkin = -1;
 
+	/** Radio (The Last Transmission): transmissions used this match and when this player may transmit again.
+	 *  Server authoritative; replicated to the owner only, for the panel's countdown. */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Radio") int32 RadioUses = 0;
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="Radio") float RadioNextServerTime = 0.f;
+
 	/** Server only. */
 	void ResetForMatch(bool bInMatch);
 

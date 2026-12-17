@@ -50,4 +50,12 @@ namespace FNAudio
 	FALLNIGHT_API void HitConfirm(UWorld* World, bool bHeadshot, bool bKill);
 	FALLNIGHT_API void WhizBy(UWorld* World, const FVector& Location);
 	FALLNIGHT_API void UIClick(UWorld* World, bool bSelect);
+
+	// Radio (The Last Transmission). Uses /Game/FallNight/Audio/Radio when imported, Lyra sounds until then.
+	/** A transmission arrives (everyone, 2D). */
+	FALLNIGHT_API void RadioIncoming(UWorld* World);
+	/** Key-down burst at a transmitter that is sending (3D, heard nearby). */
+	FALLNIGHT_API void RadioTransmit(UWorld* World, const FVector& Location);
+	/** Panel open / close crackle (local). */
+	FALLNIGHT_API void RadioPanel(UWorld* World, bool bOpen);
 }

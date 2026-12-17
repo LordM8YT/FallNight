@@ -16,6 +16,8 @@ struct FFNDamageNumber
 class UFNMainMenuWidget;
 class UFNPauseMenuWidget;
 class UFNLobbyWidget;
+class UFNRadioWidget;
+class AFNRadioTransmitter;
 class UAudioComponent;
 class ACameraActor;
 
@@ -161,7 +163,33 @@ public:
 	bool IsMatchHost() const;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	// ---- Radio (The Last Transmission). The panel is local; every rule is checked on the server (FNRadio). ----
+	void OpenRadioPanel(AFNRadioTransmitter* Transmitter);
+	void CloseRadioPanel();
+	bool IsRadioPanelOpen() const { return RadioWidget != nullptr; }
+	AFNRadioTransmitter* GetRadioTransmitter() const { return RadioTransmitter.Get(); }
+	/** Asks the server to transmit. Only ids go up; the server never trusts the client's view of cooldowns. */
+	void RequestRadioTransmit(int32 MessageId, int32 PlaceId);
+	UFUNCTION(Server, Reliable) void ServerRadioTransmit(AFNRadioTransmitter* Transmitter, uint8 MessageId, uint8 PlaceId);
+	/** Server -> sender: result of the request (EFNRadioResult) and, for a cooldown, when to try again (server time). */
+	UFUNCTION(Client, Reliable) void ClientRadioResult(uint8 Result, float RetryServerTime);
+	/** Last answer from the server, for the panel. 255 = none yet. */
+	uint8 LastRadioResult = 255;
+	float LastRadioResultTime = -100.f;
+	float LastRadioRetryServerTime = 0.f;
+	/** Test: transmit message/place through transmitter Anchor (teleports in front of it first when bTeleport = 1). Ids are sent unchecked, to test the server. */
+	UFUNCTION(Exec) void FNRadioSend(int32 Anchor, int32 MessageId, int32 PlaceId, int32 bTeleport = 1);
+	/** Test: stand in front of transmitter N (anchor index), facing it. */
+	UFUNCTION(Exec) void FNDebugGoRadio(int32 Index = 0);
+	/** Test: write the radio log and the transmitters' state to the log. */
+	UFUNCTION(Exec) void FNRadioDump();
+	UFUNCTION(Server, Reliable) void ServerDebugGoRadio(int32 Index);
+
 protected:
+	UPROPERTY() TObjectPtr<UFNRadioWidget> RadioWidget;
+	TWeakObjectPtr<AFNRadioTransmitter> RadioTransmitter;
+	float RadioOpenedTime = 0.f;
+	void UpdateRadioPanel();
 	UPROPERTY(Replicated) TObjectPtr<APawn> SpectateTarget;
 
 	void OnSpectateNext();

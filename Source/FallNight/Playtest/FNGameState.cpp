@@ -1,6 +1,8 @@
 #include "FNGameState.h"
 
 #include "FNZoneVisual.h"
+#include "FNAudio.h"
+#include "FNRadio.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 
@@ -63,6 +65,32 @@ void AFNGameState::MulticastKillFeed_Implementation(const FString& Killer, const
 void AFNGameState::MulticastClearKillFeed_Implementation()
 {
 	KillFeed.Reset();
+}
+
+void AFNGameState::MulticastRadio_Implementation(uint8 MessageId, uint8 PlaceId, uint8 AnchorIndex, FVector_NetQuantize TraceCenter, float TraceRadius)
+{
+	FFNRadioEntry E;
+	E.MessageId = MessageId;
+	E.PlaceId = PlaceId;
+	E.AnchorIndex = AnchorIndex;
+	E.TraceCenter = TraceCenter;
+	E.TraceRadius = TraceRadius;
+	E.LocalTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	RadioLog.Add(E);
+	if (RadioLog.Num() > 12)
+	{
+		RadioLog.RemoveAt(0, RadioLog.Num() - 12);
+	}
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		FNAudio::RadioIncoming(GetWorld());
+	}
+	UE_LOG(LogTemp, Display, TEXT("FNRadio received: %s"), *FNRadio::FormatMessage(MessageId, PlaceId));
+}
+
+void AFNGameState::MulticastClearRadio_Implementation()
+{
+	RadioLog.Reset();
 }
 
 static float ZoneAlpha(const AFNGameState* GS){

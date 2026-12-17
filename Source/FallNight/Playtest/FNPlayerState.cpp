@@ -16,6 +16,8 @@ void AFNPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	DOREPLIFETIME(AFNPlayerState, bReady);
 	DOREPLIFETIME(AFNPlayerState, PostMatchChoice);
 	DOREPLIFETIME(AFNPlayerState, PreferredSkin);
+	DOREPLIFETIME_CONDITION(AFNPlayerState, RadioUses, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AFNPlayerState, RadioNextServerTime, COND_OwnerOnly);
 }
 
 void AFNPlayerState::ResetForMatch(bool bInMatch)
@@ -27,6 +29,8 @@ void AFNPlayerState::ResetForMatch(bool bInMatch)
 	KilledBy.Reset();
 	RespawnAtServerTime = 0.f;
 	Deaths = 0;
+	RadioUses = 0;
+	RadioNextServerTime = 0.f;
 	ForceNetUpdate();
 }
 

@@ -1,6 +1,9 @@
 #include "FNBRPlayerController.h"
 #include "FNBuildings.h"
 #include "FNLootChest.h"
+#include "FNRadio.h"
+#include "FNRadioTransmitter.h"
+#include "FNRadioWidget.h"
 
 #include "FNAudio.h"
 #include "FNHUD.h"
@@ -350,6 +353,11 @@ void AFNBRPlayerController::OnEscape()
 	{
 		return;
 	}
+	if (RadioWidget)
+	{
+		CloseRadioPanel();
+		return;
+	}
 	SetPauseMenuOpen(!PauseMenu);
 }
 
@@ -358,6 +366,10 @@ void AFNBRPlayerController::SetPauseMenuOpen(bool bOpen)
 	if (MainMenu || bOpen == (PauseMenu != nullptr))
 	{
 		return;
+	}
+	if (bOpen && RadioWidget)
+	{
+		CloseRadioPanel();
 	}
 	if (bOpen)
 	{
@@ -432,6 +444,7 @@ void AFNBRPlayerController::PlayerTick(float DeltaTime)
 	{
 		TickStairTest(DeltaTime);
 	}
+	UpdateRadioPanel();
 	if (MainMenu)
 	{
 		UpdateMenuCamera(DeltaTime);
@@ -813,6 +826,20 @@ void AFNBRPlayerController::ClientDebugCommand_Implementation(const FString& Com
 	else if (Command == TEXT("fire"))
 	{
 		FNDebugFire();
+	}
+	else if (Command.StartsWith(TEXT("radio")))
+	{
+		// "radio A M P" (teleport to transmitter A, send M/P), "radiofar A M P" (no teleport), "radiodump".
+		TArray<FString> Args;
+		Command.ParseIntoArrayWS(Args);
+		if (Args[0] == TEXT("radiodump"))
+		{
+			FNRadioDump();
+		}
+		else if (Args.Num() >= 4)
+		{
+			FNRadioSend(FCString::Atoi(*Args[1]), FCString::Atoi(*Args[2]), FCString::Atoi(*Args[3]), Args[0] == TEXT("radio") ? 1 : 0);
+		}
 	}
 	else if (Command == TEXT("walk"))
 	{
@@ -1408,4 +1435,164 @@ bool AFNBRPlayerController::LobbyInviteFriends(FString& OutReason)
 		return false;
 	}
 	return true;
+}
+
+// ---------------------------------------------------------------- Radio (The Last Transmission)
+
+void AFNBRPlayerController::OpenRadioPanel(AFNRadioTransmitter* Transmitter)
+{
+	if (!IsLocalController() || !Transmitter || RadioWidget || MainMenu || PauseMenu || LobbyWidget)
+	{
+		return;
+	}
+	RadioWidget = CreateWidget<UFNRadioWidget>(this, UFNRadioWidget::StaticClass());
+	if (!RadioWidget)
+	{
+		return;
+	}
+	RadioTransmitter = Transmitter;
+	RadioOpenedTime = GetWorld()->GetTimeSeconds();
+	LastRadioResult = 255;
+	RadioWidget->AddToViewport(35);
+	FInputModeUIOnly Mode;
+	Mode.SetWidgetToFocus(RadioWidget->TakeWidget());
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	SetInputMode(Mode);
+	SetShowMouseCursor(true);
+	SetIgnoreLookInput(true);
+	FNAudio::RadioPanel(GetWorld(), true);
+}
+
+void AFNBRPlayerController::CloseRadioPanel()
+{
+	if (!RadioWidget)
+	{
+		return;
+	}
+	RadioWidget->RemoveFromParent();
+	RadioWidget = nullptr;
+	RadioTransmitter = nullptr;
+	FNAudio::RadioPanel(GetWorld(), false);
+	RestoreGameInput();
+}
+
+void AFNBRPlayerController::UpdateRadioPanel()
+{
+	if (!RadioWidget)
+	{
+		return;
+	}
+	// The panel holds the mouse and the player stands still: it must never trap them in a fight or a phase change.
+	const AFNCharacter* Me = Cast<AFNCharacter>(GetPawn());
+	const AFNRadioTransmitter* T = RadioTransmitter.Get();
+	const bool bHit = LastDamageTime > RadioOpenedTime;
+	const bool bAway = !Me || !T || FVector::Dist(Me->GetActorLocation(), T->GetInteractLocation()) > GetDefault<AFNRadioTransmitter>()->UseRange + 100.f;
+	if (!Me || Me->IsDead() || bHit || bAway || LobbyWidget || MainMenu)
+	{
+		CloseRadioPanel();
+	}
+}
+
+void AFNBRPlayerController::RequestRadioTransmit(int32 MessageId, int32 PlaceId)
+{
+	if (!FNRadio::IsValidPair(MessageId, PlaceId))
+	{
+		return;
+	}
+	ServerRadioTransmit(RadioTransmitter.Get(), static_cast<uint8>(MessageId), static_cast<uint8>(PlaceId));
+}
+
+void AFNBRPlayerController::ServerRadioTransmit_Implementation(AFNRadioTransmitter* Transmitter, uint8 MessageId, uint8 PlaceId)
+{
+	float Retry = 0.f;
+	const EFNRadioResult R = FNRadio::PlayerTransmit(this, Transmitter, MessageId, PlaceId, Retry);
+	ClientRadioResult(static_cast<uint8>(R), Retry);
+}
+
+void AFNBRPlayerController::ClientRadioResult_Implementation(uint8 Result, float RetryServerTime)
+{
+	LastRadioResult = Result;
+	LastRadioResultTime = GetWorld()->GetTimeSeconds();
+	LastRadioRetryServerTime = RetryServerTime;
+	UE_LOG(LogTemp, Display, TEXT("FNRadio result: %d (%s)"), Result, *FNRadio::ResultText(static_cast<EFNRadioResult>(FMath::Min<uint8>(Result, static_cast<uint8>(EFNRadioResult::Count)))));
+	if (RadioWidget)
+	{
+		RadioWidget->OnServerResult(static_cast<EFNRadioResult>(FMath::Min<uint8>(Result, static_cast<uint8>(EFNRadioResult::Count))));
+	}
+}
+
+void AFNBRPlayerController::FNRadioSend(int32 Anchor, int32 MessageId, int32 PlaceId, int32 bTeleport)
+{
+	AFNRadioTransmitter* Target = nullptr;
+	for (TActorIterator<AFNRadioTransmitter> It(GetWorld()); It; ++It)
+	{
+		if (It->AnchorIndex == Anchor)
+		{
+			Target = *It;
+		}
+	}
+	if (!Target)
+	{
+		UE_LOG(LogTemp, Display, TEXT("FNRadioSend: no transmitter %d"), Anchor);
+		return;
+	}
+	if (bTeleport)
+	{
+		ServerDebugGoRadio(Anchor);
+	}
+	// Straight to the server with whatever ids were given, so bad ids test the server's checks too.
+	UE_LOG(LogTemp, Display, TEXT("FNRadioSend: %s -> transmitter %d msg %d place %d"), *GetName(), Anchor, MessageId, PlaceId);
+	ServerRadioTransmit(Target, static_cast<uint8>(FMath::Clamp(MessageId, 0, 255)), static_cast<uint8>(FMath::Clamp(PlaceId, 0, 255)));
+}
+
+void AFNBRPlayerController::FNDebugGoRadio(int32 Index)
+{
+	ServerDebugGoRadio(Index);
+}
+
+void AFNBRPlayerController::ServerDebugGoRadio_Implementation(int32 Index)
+{
+#if !UE_BUILD_SHIPPING
+	APawn* P = GetPawn();
+	if (!P)
+	{
+		return;
+	}
+	for (TActorIterator<AFNRadioTransmitter> It(GetWorld()); It; ++It)
+	{
+		if (It->AnchorIndex != Index)
+		{
+			continue;
+		}
+		const FVector Front = It->GetActorLocation() + It->GetActorForwardVector() * 160.f + FVector(0, 0, P->GetSimpleCollisionHalfHeight() + 10.f);
+		P->SetActorLocation(Front, false, nullptr, ETeleportType::TeleportPhysics);
+		const FRotator Face = (It->GetInteractLocation() - Front).Rotation();
+		SetControlRotation(FRotator(-10.f, Face.Yaw, 0.f));
+		ClientSetRotation(GetControlRotation());
+		UE_LOG(LogTemp, Display, TEXT("FNDebugGoRadio: %s at transmitter %d"), *GetName(), Index);
+		return;
+	}
+	UE_LOG(LogTemp, Display, TEXT("FNDebugGoRadio: no transmitter %d"), Index);
+#endif
+}
+
+void AFNBRPlayerController::FNRadioDump()
+{
+	const AFNGameState* GS = GetWorld()->GetGameState<AFNGameState>();
+	const AFNPlayerState* PS = GetPlayerState<AFNPlayerState>();
+	const float Now = GS ? GS->GetServerWorldTimeSeconds() : 0.f;
+	UE_LOG(LogTemp, Display, TEXT("FNRadioDump %s: uses %d, next %.1f (now %.1f), log %d"), *GetName(),
+		PS ? PS->RadioUses : -1, PS ? PS->RadioNextServerTime : -1.f, Now, GS ? GS->RadioLog.Num() : -1);
+	if (GS)
+	{
+		for (const FFNRadioEntry& E : GS->RadioLog)
+		{
+			UE_LOG(LogTemp, Display, TEXT("FNRadioDump   [%u/%u via %u] %s  trace %s r=%.0f"), E.MessageId, E.PlaceId, E.AnchorIndex,
+				*FNRadio::FormatMessage(E.MessageId, E.PlaceId), *E.TraceCenter.ToCompactString(), E.TraceRadius);
+		}
+	}
+	for (TActorIterator<AFNRadioTransmitter> It(GetWorld()); It; ++It)
+	{
+		UE_LOG(LogTemp, Display, TEXT("FNRadioDump   transmitter %u at %s ready %s"), It->AnchorIndex, *It->GetActorLocation().ToCompactString(), It->IsReady(Now) ? TEXT("yes") : TEXT("no"));
+	}
 }

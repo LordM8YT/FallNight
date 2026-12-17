@@ -1,4 +1,6 @@
 #include "FNHudWidget.h"
+#include "FNRadio.h"
+#include "FNRadioTransmitter.h"
 
 #include "FNAudio.h"
 #include "FNSettings.h"
@@ -653,7 +655,14 @@ void UFNHudWidget::UpdatePlayer()
 		RS->SetSize(FVector2D(Size, Size));
 	}
 
-	if (Char->GetFocusedChest())
+	if (const AFNRadioTransmitter* Radio = Char->GetFocusedRadio())
+	{
+		PromptText->SetText(FText::FromString(FString::Printf(TEXT("[%s]  %s  ·  %s"), *HintKey(TEXT("Interact"), TEXT("E")),
+			*FNLoc(TEXT("USE RADIO"), TEXT("BRUK RADIO")), *Radio->GetDisplayName())));
+		PromptText->SetColorAndOpacity(FSlateColor(FLinearColor(0.45f, 0.95f, 0.5f)));
+		PromptPanel->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	else if (Char->GetFocusedChest())
 	{
 		PromptText->SetText(FText::FromString(FString::Printf(TEXT("[%s]  %s"), *HintKey(TEXT("Interact"), TEXT("E")), *FNLoc(TEXT("OPEN CHEST"), TEXT("ÅPNE KISTE")))));
 		PromptText->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.78f, 0.35f)));
@@ -1031,6 +1040,7 @@ int32 UFNHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allotte
 	PaintDamageIndicator(AllottedGeometry, OutDrawElements, LayerId);
 	PaintDamageNumbers(AllottedGeometry, OutDrawElements, LayerId);
 	PaintKillConfirm(AllottedGeometry, OutDrawElements, LayerId);
+	PaintRadio(AllottedGeometry, OutDrawElements, LayerId);
 	const AFNBRPlayerController* PausePC = Cast<AFNBRPlayerController>(GetOwningPlayer());
 	if (!PausePC || !PausePC->IsPauseMenuOpen())
 	{
@@ -1159,6 +1169,32 @@ void UFNHudWidget::PaintMap(const FGeometry& G, FSlateWindowElementList& Out, in
 			Circle(GS->ZoneEndCenter, GS->ZoneEndRadius, FLinearColor(1.f, 1.f, 1.f, .8f), 1.f);
 		}
 	}
+	// Radio signal tracking: where recent transmissions probably came from (The Last Transmission).
+	if (GS)
+	{
+		const float Now = GetWorld()->GetTimeSeconds();
+		const float Show = GetDefault<AFNRadioTransmitter>()->TraceShowSeconds;
+		for (const FFNRadioEntry& E : GS->RadioLog)
+		{
+			const float Age = Now - E.LocalTime;
+			if (Age < 0.f || Age > Show || E.TraceRadius <= 0.f)
+			{
+				continue;
+			}
+			const float A = FMath::Clamp((Show - Age) / 8.f, 0.f, 1.f) * (0.65f + 0.35f * FMath::Abs(FMath::Sin(Age * 3.f)));
+			const FLinearColor Sig(0.35f, 1.f, 0.45f, 0.9f * A);
+			Circle(E.TraceCenter, E.TraceRadius, Sig, 2.f);
+			const FVector2f C = ToMap(E.TraceCenter);
+			Lines(G, Out, Layer + 3, { C + FVector2f(-4, 0), C + FVector2f(4, 0) }, Sig, 2.f);
+			Lines(G, Out, Layer + 3, { C + FVector2f(0, -4), C + FVector2f(0, 4) }, Sig, 2.f);
+			if (bLabels)
+			{
+				const FSlateFontInfo SF = Font(11, true);
+				FSlateDrawElement::MakeText(Out, Layer + 4, G.ToPaintGeometry(FVector2f(120.f, 16.f), FSlateLayoutTransform(C + FVector2f(6.f, 4.f))),
+					FNLoc(TEXT("SIGNAL"), TEXT("SIGNAL")), SF, ESlateDrawEffect::None, Sig);
+			}
+		}
+	}
 	if (const AActor* Who = PC->GetPawn())
 	{
 		// Outside the storm: a line from the player to the nearest edge of the safe area (genre standard).
@@ -1183,15 +1219,16 @@ void UFNHudWidget::PaintMap(const FGeometry& G, FSlateWindowElementList& Out, in
 	if (bLabels)
 	{
 		// POI names (texture pixel position on the 1024 px map -> world). Labels were removed from the texture.
-		struct FPoi { const TCHAR* Name; float U, V; };
+		// Names come from the radio's place table, so the map and the radio messages always agree.
+		struct FPoi { int32 Place; float U, V; };
 		static const FPoi Pois[] = {
-			{ TEXT("FACTORY"), 511.f, 537.f }, { TEXT("HARBOR"), 729.f, 320.f }, { TEXT("MAST"), 219.f, 386.f },
-			{ TEXT("CAMP"), 208.f, 569.f }, { TEXT("TANK FARM"), 535.f, 798.f }, { TEXT("LIGHTHOUSE"), 798.f, 839.f } };
+			{ 2, 511.f, 537.f }, { 1, 729.f, 320.f }, { 3, 219.f, 386.f },
+			{ 4, 208.f, 569.f }, { 5, 535.f, 798.f }, { 0, 798.f, 839.f }, { 6, 412.f, 248.f } };
 		const FSlateFontInfo LabelFont = Font(FMath::Clamp(FMath::RoundToInt(M / 40.f), 12, 22), true);
 		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
 		for (const FPoi& P : Pois)
 		{
-			const FString Txt(P.Name);
+			const FString Txt = FNRadio::PlaceLabel(P.Place);
 			const FVector2D TS = Measure->Measure(Txt, LabelFont);
 			const FVector2D At(P0.X + P.U / 1024.f * M - TS.X * .5f, P0.Y + P.V / 1024.f * M - TS.Y * .5f);
 			FSlateDrawElement::MakeText(Out, Layer + 4, G.ToPaintGeometry(FVector2f(TS), FSlateLayoutTransform(FVector2f(At + FVector2D(1.5, 1.5)))), Txt, LabelFont, ESlateDrawEffect::None, FLinearColor(0, 0, 0, .85f));
@@ -1471,5 +1508,59 @@ void UFNHudWidget::UpdateStingers()
 	{
 		WarnedForZonePhase = GS->ZonePhaseIndex;
 		FNAudio::Stinger(GetWorld(), FNAudio::EStinger::ZoneWarning);
+	}
+}
+
+void UFNHudWidget::PaintRadio(const FGeometry& G, FSlateWindowElementList& Out, int32 Layer) const
+{
+	// The latest radio transmission, top left: a coastal radio "teleprinter" strip. Same look for every message,
+	// genuine or not; it never names a sender.
+	const UWorld* World = GetWorld();
+	const AFNGameState* GS = World ? World->GetGameState<AFNGameState>() : nullptr;
+	if (!GS || GS->RadioLog.Num() == 0 || bEndOpen)
+	{
+		return;
+	}
+	const FFNRadioEntry& E = GS->RadioLog.Last();
+	const float Age = World->GetTimeSeconds() - E.LocalTime;
+	constexpr float Hold = 10.f;
+	if (Age < 0.f || Age > Hold)
+	{
+		return;
+	}
+	const float Fade = FMath::Clamp((Hold - Age) / 1.2f, 0.f, 1.f) * FMath::Clamp(Age / 0.15f, 0.f, 1.f);
+	const FString Full = FNRadio::FormatMessage(E.MessageId, E.PlaceId);
+	// Typed out like a teleprinter over the first second, with a crackle of noise at the cursor.
+	const int32 Shown = FMath::Clamp(FMath::FloorToInt(Age / 1.1f * Full.Len()), 0, Full.Len());
+	FString Line = Full.Left(Shown);
+	if (Shown < Full.Len())
+	{
+		static const TCHAR Noise[] = TEXT("#%&/|=+-");
+		Line.AppendChar(Noise[FMath::RandRange(0, UE_ARRAY_COUNT(Noise) - 2)]);
+	}
+	const float GameSeconds = GS->GetServerWorldTimeSeconds();
+	const int32 Stamp = FMath::Max(0, FMath::FloorToInt(GameSeconds));
+	const FString Header = FString::Printf(TEXT("%s   %02d:%02d"), *FNLoc(TEXT("COASTAL RADIO · CH 16"), TEXT("KYSTRADIO · KANAL 16")), (Stamp / 60) % 100, Stamp % 60);
+
+	const FVector2D P0(24.f, 24.f);
+	const float W = 470.f;
+	const FSlateFontInfo HF = Font(11, true);
+	const FSlateFontInfo MF = Font(16, true);
+	const FLinearColor Green(0.42f, 1.f, 0.5f, Fade);
+	Box(G, Out, Layer + 6, WhiteBrush, P0, FVector2D(W, 62.f), FLinearColor(PanelStrong.R, PanelStrong.G, PanelStrong.B, PanelStrong.A * Fade));
+	Box(G, Out, Layer + 7, WhiteBrush, P0, FVector2D(4.f, 62.f), FLinearColor(Accent.R, Accent.G, Accent.B, Fade));
+	// Signal bars: blink while the text is coming in.
+	for (int32 b = 0; b < 4; ++b)
+	{
+		const bool bOn = Age > 1.1f || FMath::Frac(Age * 6.f + b * 0.25f) < 0.6f;
+		const float BH = 4.f + b * 3.f;
+		Box(G, Out, Layer + 7, WhiteBrush, P0 + FVector2D(W - 46.f + b * 8.f, 20.f - BH), FVector2D(5.f, BH), bOn ? Green : FLinearColor(1, 1, 1, .15f * Fade));
+	}
+	FSlateDrawElement::MakeText(Out, Layer + 8, G.ToPaintGeometry(FVector2f(W - 60.f, 16.f), FSlateLayoutTransform(FVector2f(P0 + FVector2D(14.f, 7.f)))), Header, HF, ESlateDrawEffect::None, FLinearColor(Accent.R, Accent.G, Accent.B, Fade));
+	FSlateDrawElement::MakeText(Out, Layer + 8, G.ToPaintGeometry(FVector2f(W - 20.f, 26.f), FSlateLayoutTransform(FVector2f(P0 + FVector2D(14.f, 28.f)))), Line, MF, ESlateDrawEffect::None, FLinearColor(Bone.R, Bone.G, Bone.B, Fade));
+	if (E.TraceRadius > 0.f && Age > 1.2f)
+	{
+		const FString Hint = FNLoc(TEXT("[M] signal origin on map"), TEXT("[M] peiling på kartet"));
+		FSlateDrawElement::MakeText(Out, Layer + 8, G.ToPaintGeometry(FVector2f(W, 14.f), FSlateLayoutTransform(FVector2f(P0 + FVector2D(14.f, 66.f)))), Hint, HF, ESlateDrawEffect::None, FLinearColor(Muted.R, Muted.G, Muted.B, .8f * Fade));
 	}
 }

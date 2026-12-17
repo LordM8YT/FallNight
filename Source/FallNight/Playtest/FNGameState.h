@@ -22,6 +22,19 @@ struct FFNKillFeedEntry
 	UPROPERTY(BlueprintReadOnly) float LocalTime = 0.f;
 };
 
+/** One radio transmission as received on this machine (The Last Transmission). Ids only; text is built locally. */
+struct FFNRadioEntry
+{
+	uint8 MessageId = 0;
+	uint8 PlaceId = 0;
+	uint8 AnchorIndex = 0;
+	/** Signal tracking: estimated origin (cm) and its uncertainty. */
+	FVector TraceCenter = FVector::ZeroVector;
+	float TraceRadius = 0.f;
+	/** Local time when it arrived (HUD fades and the map shows the trace for a while). */
+	float LocalTime = 0.f;
+};
+
 UCLASS()
 class FALLNIGHT_API AFNGameState : public AGameStateBase
 {
@@ -68,6 +81,21 @@ public:
 	/** Drops the feed on every machine when a new match starts (it is local, so a plain Reset only worked on the server). */
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastClearKillFeed();
+
+	// ---- Radio network (The Last Transmission, FNRadio.h) ----
+	/** Local log of received transmissions, newest last. */
+	TArray<FFNRadioEntry> RadioLog;
+	/** Everyone gets the same ids in the same order on this one reliable channel. No sender is ever sent. */
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastRadio(uint8 MessageId, uint8 PlaceId, uint8 AnchorIndex, FVector_NetQuantize TraceCenter, float TraceRadius);
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastClearRadio();
+	// Server only.
+	float RadioLastServerTime = -1000.f;
+	float RadioNextAutoTime = 0.f;
+	FVector RadioGunfireLoc = FVector::ZeroVector;
+	float RadioGunfireTime = -1000.f;
+	int32 RadioSuppliesThisMatch = 0;
 
 	UFUNCTION(BlueprintPure, Category="Zone") FVector GetZoneCenter() const;
 	UFUNCTION(BlueprintPure, Category="Zone") float GetZoneRadius() const;

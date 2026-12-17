@@ -8,6 +8,7 @@
 #include "FNLootPoint.h"
 #include "FNPickup.h"
 #include "FNLootChest.h"
+#include "FNRadio.h"
 #include "FNBuildings.h"
 #include "Engine/StaticMeshActor.h"
 #include "FNPlayerState.h"
@@ -119,6 +120,11 @@ void AFNBRGameMode::StartPlay()
 	{
 		bAutoTest = true;
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("FNRadioTest")))
+	{
+		bAutoTest = true;
+		bRadioTest = true;
+	}
 	if (bAutoTest)
 	{
 		RespawnSeconds = 3.f;
@@ -130,6 +136,8 @@ void AFNBRGameMode::StartPlay()
 	}
 #endif
 	SetPhase(EFNMatchPhase::WaitingForPlayers, 0.f);
+	// The Last Transmission: the coastal radio network stands on the island for the whole session.
+	FNRadio::SpawnTransmitters(GetWorld());
 	GetWorldTimerManager().SetTimer(MatchTimer, this, &AFNBRGameMode::MatchTick, 1.f, true);
 }
 
@@ -195,6 +203,7 @@ void AFNBRGameMode::MatchTick()
 		break;
 	case EFNMatchPhase::InProgress:
 		TickZone();
+		FNRadio::TickNetwork(GetWorld());
 		CheckWinCondition();
 		break;
 	case EFNMatchPhase::Ended:
@@ -417,6 +426,7 @@ void AFNBRGameMode::StartMatch()
 	ParticipantsAtStart = Controllers.Num();
 
 	SpawnLoot(FMath::Rand());
+	FNRadio::ResetForMatch(GetWorld());
 	StartZone();
 	UpdateAliveCount();
 	UE_LOG(LogFNMatch, Display, TEXT("Match %d started with %d players."), GS->MatchNumber, ParticipantsAtStart);
@@ -1023,6 +1033,7 @@ void AFNBRGameMode::AutoTestCommand(int32 PlayerIndex, const FString& Command)
 		{
 			if (Command == TEXT("dump")) { PC->FNDebugDump(); }
 			else if (Command == TEXT("fire")) { PC->FNDebugFire(); }
+			else { PC->ClientDebugCommand(Command); }   // runs locally on the host
 		}
 		else
 		{
@@ -1057,7 +1068,7 @@ void AFNBRGameMode::AutoTestStep()
 
 	if (AutoTestTick < 0)
 	{
-		if (Phase == EFNMatchPhase::WaitingForPlayers && Players >= 2)
+		if (Phase == EFNMatchPhase::WaitingForPlayers && Players >= (bRadioTest ? 3 : 2))
 		{
 			UE_LOG(LogFNMatch, Display, TEXT("FNAutoTest: lobby with %d players"), Players);
 			DumpAll();
@@ -1071,6 +1082,11 @@ void AFNBRGameMode::AutoTestStep()
 		return;
 	}
 	const int32 T = ++AutoTestTick;
+	if (bRadioTest)
+	{
+		RadioTestStep(T);
+		return;
+	}
 	// The shooter is the first remote client, the victim the second one.
 	const int32 Shooter = Players >= 2 ? 1 : 0;
 	const int32 Victim = Players >= 3 ? 2 : 0;
@@ -1195,6 +1211,91 @@ void AFNBRGameMode::AutoTestStep()
 		UE_LOG(LogFNMatch, Display, TEXT("FNAutoTest[%d]: back in lobby"), T);
 		DumpAll();
 		UE_LOG(LogFNMatch, Display, TEXT("FNAutoTest: DONE"));
+		bAutoTest = false;
+	}
+}
+
+void AFNBRGameMode::RadioTestStep(int32 T)
+{
+	// One step per second. Player 0 = host, 1 and 2 = remote clients (their commands go through the real RPCs).
+	// Expected results are in the log as "FNRadioTest[T] expect ..."; the clients log "FNRadio result: <n>".
+	AFNGameState* GS = GetFNGameState();
+	const int32 Players = CountPlayers();
+	auto Cmd = [this](int32 P, const FString& C) { AutoTestCommand(P, C); };
+	auto Expect = [T](const TCHAR* What) { UE_LOG(LogFNMatch, Display, TEXT("FNRadioTest[%d] expect %s"), T, What); };
+	auto DumpRadio = [&]() { for (int32 i = 0; i < Players; ++i) { Cmd(i, TEXT("radiodump")); } };
+	switch (T)
+	{
+	case 1:
+		UE_LOG(LogFNMatch, Display, TEXT("FNRadioTest: start, %d players, phase %s"), Players, *UEnum::GetValueAsString(GetPhase()));
+		SetRespawnEnabled(false);
+		DumpRadio();
+		break;
+	case 2:  Expect(TEXT("client1 Sent (0)"));                        Cmd(1, TEXT("radio 0 0 0")); break;
+	case 3:  Expect(TEXT("client1 PlayerCooldown (6)"));              Cmd(1, TEXT("radio 0 1 1")); break;
+	case 4:  Expect(TEXT("client2 NetworkBusy (9)"));                 Cmd(2, TEXT("radio 1 3 7")); break;
+	case 5:  Expect(TEXT("client2 InvalidMessage (5): POI template + sector")); Cmd(2, TEXT("radio 1 0 8")); break;
+	case 6:  Expect(TEXT("client2 InvalidMessage (5): unknown id"));  Cmd(2, TEXT("radio 1 200 0")); break;
+	case 7:  Expect(TEXT("client2 TooFar (4)"));                      Cmd(2, TEXT("radiofar 3 0 2")); break;
+	case 14: Expect(TEXT("client2 TransmitterCooldown (8) at transmitter 0")); Cmd(2, TEXT("radio 0 3 7")); break;
+	case 15: Expect(TEXT("client2 Sent (0) at transmitter 1"));       Cmd(2, TEXT("radio 1 3 7")); break;
+	case 17:
+		Expect(TEXT("every machine has 2 log entries, client1 uses 1, client2 uses 1"));
+		DumpRadio();
+		break;
+	case 18:
+		Expect(TEXT("client1 eliminated"));
+		if (APlayerController* PC = AutoTestPlayer(1))
+		{
+			if (AFNCharacter* C = Cast<AFNCharacter>(PC->GetPawn()))
+			{
+				C->Health->ApplyDamage(1000.f, nullptr, NAME_None, false, true);
+			}
+		}
+		break;
+	case 20: Expect(TEXT("client1 NotAlive (2)"));                     Cmd(1, TEXT("radiofar 2 0 1")); break;
+	case 27:
+		Expect(TEXT("a NETWORK report within 2 s"));
+		if (GS) { GS->RadioNextAutoTime = GS->GetServerWorldTimeSeconds(); }
+		break;
+	case 30:
+		Expect(TEXT("3 log entries everywhere"));
+		DumpRadio();
+		break;
+	case 40:
+		// Host plays too: transmit from the host (local RPC path).
+		Expect(TEXT("host Sent (0)"));
+		Cmd(0, TEXT("radio 3 2 2"));   // transmitter 3: the automatic report may have used any other one
+		break;
+	case 43:
+		Expect(TEXT("match ends"));
+		ForceEnd();
+		break;
+	case 45: Expect(TEXT("client2 NotInMatch (1)"));                   Cmd(2, TEXT("radio 3 5 5")); break;
+	case 46: DumpRadio(); break;
+	default:
+		break;
+	}
+	if (T > 46 && GetPhase() == EFNMatchPhase::WaitingForPlayers && T < 200)
+	{
+		UE_LOG(LogFNMatch, Display, TEXT("FNRadioTest[%d]: back in lobby, starting match 2"), T);
+		ForceStart();
+		AutoTestTick = 200;
+	}
+	if (T == 209)
+	{
+		Expect(TEXT("match 2: radio log cleared, uses 0 for everyone"));
+		DumpRadio();
+	}
+	if (T == 210)
+	{
+		Expect(TEXT("client1 Sent (0) in match 2 (quota reset)"));
+		Cmd(1, TEXT("radio 4 0 5"));
+	}
+	if (T == 212)
+	{
+		DumpRadio();
+		UE_LOG(LogFNMatch, Display, TEXT("FNRadioTest: DONE"));
 		bAutoTest = false;
 	}
 }

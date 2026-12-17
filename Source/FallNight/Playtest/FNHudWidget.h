@@ -73,6 +73,8 @@ protected:
 	void PaintScreenEffects(const FGeometry& G, FSlateWindowElementList& Out, int32 Layer) const;
 	void PaintReticle(const FGeometry& G, FSlateWindowElementList& Out, int32 Layer) const;
 	void PaintDamageNumbers(const FGeometry& G, FSlateWindowElementList& Out, int32 Layer) const;
+	/** Latest radio transmission (The Last Transmission), top left. */
+	void PaintRadio(const FGeometry& G, FSlateWindowElementList& Out, int32 Layer) const;
 
 	UPROPERTY() TObjectPtr<UCanvasPanel> Root;
 	UPROPERTY() TObjectPtr<UObject> NotoFont;

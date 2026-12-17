@@ -132,6 +132,7 @@ public:
 	UFNMovementComponent* GetFNMovement() const;
 	AFNPickup* GetFocusedPickup() const { return FocusedPickup.Get(); }
 	class AFNLootChest* GetFocusedChest() const { return FocusedChest.Get(); }
+	class AFNRadioTransmitter* GetFocusedRadio() const { return FocusedRadio.Get(); }
 	/** Current spread in degrees for the crosshair. */
 	float GetCurrentSpread() const;
 
@@ -244,5 +245,6 @@ protected:
 	float MuzzleLightUntil = 0.f;
 	TWeakObjectPtr<AFNPickup> FocusedPickup;
 	TWeakObjectPtr<class AFNLootChest> FocusedChest;
+	TWeakObjectPtr<class AFNRadioTransmitter> FocusedRadio;
 	float NextFocusCheck = 0.f;
 };
