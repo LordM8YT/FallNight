@@ -86,6 +86,7 @@ protected:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> DialLight;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> StatusMesh;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UTextRenderComponent> Label;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> LabelPlate;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> BeaconMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> StatusMID;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Hum;

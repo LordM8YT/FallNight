@@ -1675,7 +1675,18 @@ void AFNBRPlayerController::RadioShotTick()
 		}
 		break;
 	case 23: RadioShot(TEXT("world_far")); break;
-	case 24: Lang(0); UE_LOG(LogTemp, Display, TEXT("FNRadioShots: DONE")); GetWorldTimerManager().ClearTimer(RadioShotTimer); break;
+	case 24:
+		// Close-up of the radio face from a free camera (no player in the way).
+		if (T0)
+		{
+			if (!FlyCamera) { FlyCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity); }
+			const FVector Eye = T0->GetActorLocation() + T0->GetActorForwardVector() * 230.f + T0->GetActorRightVector() * 90.f + FVector(0, 0, 165.f);
+			FlyCamera->SetActorLocationAndRotation(Eye, (T0->GetActorLocation() + FVector(0, 0, 120.f) - Eye).Rotation());
+			SetViewTarget(FlyCamera);
+		}
+		break;
+	case 25: RadioShot(TEXT("closeup")); break;
+	case 26: Lang(0); UE_LOG(LogTemp, Display, TEXT("FNRadioShots: DONE")); GetWorldTimerManager().ClearTimer(RadioShotTimer); break;
 	default: break;
 	}
 }

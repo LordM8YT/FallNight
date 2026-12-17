@@ -24,11 +24,15 @@ namespace
 	const FLinearColor StatusSend(1.f, 0.95f, 0.85f);
 	const FLinearColor BeaconRed(1.f, 0.05f, 0.02f);
 
-	// SM_FN_Radio_Kystradio (Saved/Radio/model/radio.py), in cm: radio face, dial window, label plate, antenna tip.
-	const FVector FacePoint(40.f, 0.f, 110.f);
-	const FVector DialPoint(42.f, -9.f, 117.f);
-	const FVector LabelPoint(35.6f, 0.f, 144.f);
-	const FVector AntennaTip(-12.f, -30.f, 577.f);
+	// SM_FN_Radio_Meshy (Meshy, AI_Generated): 90 x 53 x 190 cm, pivot in its centre, radio face towards its +Y.
+	// It is scaled and turned so the face looks along the actor's +X and it stands on the actor origin.
+	constexpr float MeshScale = 1.15f;
+	constexpr float MeshYaw = -90.f;
+	const FVector FacePoint(45.f, 0.f, 135.f);      // radio face (use distance, prompt focus, hum)
+	const FVector DialPoint(48.f, 0.f, 140.f);      // light spilling out of the dial window
+	const FVector StatusPoint(33.f, 20.f, 150.f);   // small status lamp beside the dial
+	const FVector LabelPoint(33.5f, 0.f, 164.f);    // the label plate under the hood
+	const FVector AntennaTip(0.f, 0.f, 226.f);
 }
 
 AFNRadioTransmitter::AFNRadioTransmitter()
@@ -44,7 +48,8 @@ AFNRadioTransmitter::AFNRadioTransmitter()
 	RootComponent = Root;
 
 	// Referenced here so the cook picks the assets up.
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> RadioMesh(TEXT("/Game/FallNight/Radio/SM_FN_Radio_Kystradio.SM_FN_Radio_Kystradio"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> RadioMesh(TEXT("/Game/FallNight/Radio/Meshy/model/StaticMeshes/SM_FN_Radio_Meshy.SM_FN_Radio_Meshy"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> FallbackMesh(TEXT("/Game/Pakker/Polygon_BattleRoyale/Meshes/Props/SM_Prop_Transformer_01.SM_Prop_Transformer_01"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ShapeMat(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
@@ -59,6 +64,22 @@ AFNRadioTransmitter::AFNRadioTransmitter()
 	Body->SetupAttachment(Root);
 	Body->SetStaticMesh(bCustomMesh ? RadioMesh.Object : FallbackMesh.Object);
 	Body->SetCollisionProfileName(TEXT("BlockAll"));
+	if (bCustomMesh)
+	{
+		Body->SetRelativeScale3D(FVector(MeshScale));
+		Body->SetRelativeRotation(FRotator(0.f, MeshYaw, 0.f));
+		Body->SetRelativeLocation(FVector(0.f, 0.f, 95.f * MeshScale));
+	}
+
+	// Clean plate over the generated texture's label, so the stencil below reads.
+	LabelPlate = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("LabelPlate"));
+	LabelPlate->SetupAttachment(Root);
+	LabelPlate->SetStaticMesh(CubeMesh.Object);
+	LabelPlate->SetMaterial(0, ShapeMat.Object);
+	LabelPlate->SetRelativeLocation(LabelPoint - FVector(0.8f, 0.f, 0.f));
+	LabelPlate->SetRelativeScale3D(FVector(0.006f, 0.46f, 0.075f));
+	LabelPlate->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	LabelPlate->SetCastShadow(false);
 
 	BeaconMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BeaconMesh"));
 	BeaconMesh->SetupAttachment(Root);
@@ -82,7 +103,7 @@ AFNRadioTransmitter::AFNRadioTransmitter()
 	StatusMesh->SetStaticMesh(SphereMesh.Object);
 	StatusMesh->SetMaterial(0, ShapeMat.Object);
 	StatusMesh->SetRelativeScale3D(FVector(0.035f));
-	StatusMesh->SetRelativeLocation(FVector(38.f, 31.f, 128.f));
+	StatusMesh->SetRelativeLocation(StatusPoint);
 	StatusMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	StatusMesh->SetCastShadow(false);
 
@@ -99,7 +120,7 @@ AFNRadioTransmitter::AFNRadioTransmitter()
 	Label->SetRelativeLocation(LabelPoint);
 	Label->SetHorizontalAlignment(EHTA_Center);
 	Label->SetVerticalAlignment(EVRTA_TextCenter);
-	Label->SetWorldSize(5.5f);
+	Label->SetWorldSize(4.2f);
 	Label->SetTextRenderColor(FColor(28, 30, 34));
 	Label->SetText(FText::FromString(TEXT("KYSTRADIO")));
 	Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -125,6 +146,10 @@ void AFNRadioTransmitter::BeginPlay()
 	}
 	BeaconMID = BeaconMesh->CreateDynamicMaterialInstance(0);
 	StatusMID = StatusMesh->CreateDynamicMaterialInstance(0);
+	if (UMaterialInstanceDynamic* PlateMID = LabelPlate->CreateDynamicMaterialInstance(0))
+	{
+		PlateMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.75f, 0.74f, 0.7f));
+	}
 	if (!bCustomMesh)
 	{
 		// Fallback prop is a different shape: keep the lights near its top.
