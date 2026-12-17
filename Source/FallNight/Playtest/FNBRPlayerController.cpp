@@ -1277,6 +1277,11 @@ void AFNBRPlayerController::ApplyLobbyInputMode()
 
 void AFNBRPlayerController::SetLobbyOpen(bool bOpen)
 {
+	// Already in that state (e.g. WARM UP pressed when the screen was never opened): closing would dereference null.
+	if (bOpen == (LobbyWidget != nullptr))
+	{
+		return;
+	}
 	AFNHUD* H = Cast<AFNHUD>(GetHUD());
 	if (bOpen)
 	{
@@ -1673,4 +1678,62 @@ void AFNBRPlayerController::RadioShotTick()
 	case 24: Lang(0); UE_LOG(LogTemp, Display, TEXT("FNRadioShots: DONE")); GetWorldTimerManager().ClearTimer(RadioShotTimer); break;
 	default: break;
 	}
+}
+
+void AFNBRPlayerController::FNAuditShots(int32 Tour)
+{
+#if !UE_BUILD_SHIPPING
+	AuditTour = Tour;
+	AuditStep = 0;
+	GetWorldTimerManager().SetTimer(AuditTimer, this, &AFNBRPlayerController::AuditTick, 2.5f, true, 5.f);
+#endif
+}
+
+void AFNBRPlayerController::AuditTick()
+{
+	auto Shot = [](const TCHAR* Name)
+	{
+		const FString Path = FPaths::ProjectSavedDir() / TEXT("AuditShots") / (FString(Name) + TEXT(".png"));
+		FScreenshotRequest::RequestScreenshot(Path, true, false);
+		UE_LOG(LogTemp, Display, TEXT("FNAuditShots: %s"), *Path);
+	};
+	const int32 S = AuditStep++;
+	auto Done = [this]() { UE_LOG(LogTemp, Display, TEXT("FNAuditShots: DONE")); GetWorldTimerManager().ClearTimer(AuditTimer); };
+	if (AuditTour == 0)
+	{
+		switch (S)
+		{
+		case 0: Shot(TEXT("menu_main")); break;
+		case 1: if (MainMenu) MainMenu->OpenDebugPage(1); break;
+		case 2: Shot(TEXT("menu_play")); break;
+		case 3: if (MainMenu) MainMenu->OpenDebugPage(3); break;
+		case 4: Shot(TEXT("menu_settings")); break;
+		default: Done(); break;
+		}
+		return;
+	}
+	const AFNGameState* GS = GetWorld()->GetGameState<AFNGameState>();
+	switch (S)
+	{
+	case 0: Shot(TEXT("lobby")); break;
+	case 1: LobbyWarmUp(); break;
+	case 2: Shot(TEXT("warmup")); break;
+	case 3: FNStart(); break;
+	case 5: Shot(TEXT("countdown")); break;
+	case 8: FNDebugGive(TEXT("Rifle")); break;
+	case 9: Shot(TEXT("hud_rifle")); break;
+	case 10: FNDebugPose(1, 0); break;
+	case 11: Shot(TEXT("hud_aim")); break;
+	case 12: FNDebugPose(0, 0); FNDebugShoot(); break;
+	case 13: Shot(TEXT("hud_after_shot")); break;
+	case 14: SetPauseMenuOpen(true); break;
+	case 15: Shot(TEXT("pause")); break;
+	case 16: SetPauseMenuOpen(false); bBigMapOpen = true; break;
+	case 17: Shot(TEXT("bigmap")); break;
+	case 18: bBigMapOpen = false; FNEnd(); break;
+	case 20: Shot(TEXT("endscreen")); break;
+	case 22: Shot(TEXT("endscreen_2")); Done(); break;
+	default: break;
+	}
+	(void)GS;
 }

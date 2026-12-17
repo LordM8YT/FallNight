@@ -190,6 +190,13 @@ public:
 	FTimerHandle RadioShotTimer;
 	void RadioShotTick();
 	void RadioShot(const FString& Name);
+	/** Review screenshots (Saved/AuditShots). 0 = main menu pages (standalone, no -FNAutoTest), 1 = lobby, match HUD,
+	 *  pause menu, big map and end screen (listen + -FNAutoTest). */
+	UFUNCTION(Exec) void FNAuditShots(int32 Tour = 0);
+	int32 AuditTour = 0;
+	int32 AuditStep = 0;
+	FTimerHandle AuditTimer;
+	void AuditTick();
 	UFUNCTION(Server, Reliable) void ServerDebugGoRadio(int32 Index);
 
 protected:
