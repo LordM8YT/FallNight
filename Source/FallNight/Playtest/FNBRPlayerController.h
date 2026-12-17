@@ -197,6 +197,12 @@ public:
 	int32 AuditStep = 0;
 	FTimerHandle AuditTimer;
 	void AuditTick();
+	/** Review screenshots of the map (Saved/MapShots): every POI from three sides at eye height and from above. */
+	UFUNCTION(Exec) void FNMapShots();
+	TArray<FFlyStop> MapStops;
+	int32 MapStep = 0;
+	FTimerHandle MapTimer;
+	void MapShotTick();
 	UFUNCTION(Server, Reliable) void ServerDebugGoRadio(int32 Index);
 
 protected:

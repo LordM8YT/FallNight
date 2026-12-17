@@ -1737,3 +1737,70 @@ void AFNBRPlayerController::AuditTick()
 	}
 	(void)GS;
 }
+
+void AFNBRPlayerController::FNMapShots()
+{
+#if !UE_BUILD_SHIPPING
+	MapStops.Reset();
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(FNMapShots), false);
+	auto GroundZ = [&](const FVector2D& P, float Fallback)
+	{
+		FHitResult Hit;
+		const FVector Top(P.X, P.Y, 20000.f);
+		return GetWorld()->LineTraceSingleByChannel(Hit, Top, Top - FVector(0, 0, 30000.f), ECC_Visibility, Q) ? Hit.ImpactPoint.Z : Fallback;
+	};
+	for (int32 i = 0; i < FNRadio::NumPlaces(); ++i)
+	{
+		const FNRadio::FPlaceDef* P = FNRadio::GetPlace(i);
+		if (!P || P->Kind != FNRadio::EPlaceKind::Poi)
+		{
+			continue;
+		}
+		const float CZ = GroundZ(P->Center, 0.f);
+		const FVector Center(P->Center.X, P->Center.Y, CZ + 200.f);
+		for (int32 k = 0; k < 3; ++k)
+		{
+			const float A = FMath::DegreesToRadians(30.f + k * 120.f);
+			const FVector2D At = P->Center + FVector2D(FMath::Cos(A), FMath::Sin(A)) * (P->Radius * 0.55f);
+			const FVector Eye(At.X, At.Y, GroundZ(At, CZ) + 170.f);
+			MapStops.Add({ Eye, (Center - Eye).Rotation(), FString::Printf(TEXT("%s_eye%d"), P->ShortEn, k).Replace(TEXT(" "), TEXT("_")) });
+		}
+		const FVector Air = Center + FVector(-P->Radius * 0.9f, -P->Radius * 0.4f, P->Radius * 0.7f);
+		MapStops.Add({ Air, (Center - Air).Rotation(), FString::Printf(TEXT("%s_air"), P->ShortEn).Replace(TEXT(" "), TEXT("_")) });
+	}
+	MapStops.Add({ FVector(-52000.f, 0.f, 16000.f), FRotator(-18.f, 0.f, 0.f), TEXT("island_south") });
+	MapStops.Add({ FVector(0.f, 52000.f, 16000.f), FRotator(-18.f, -90.f, 0.f), TEXT("island_east") });
+	if (!FlyCamera)
+	{
+		FlyCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+	}
+	if (AFNHUD* H = Cast<AFNHUD>(GetHUD()); H && H->GetHudWidget())
+	{
+		H->GetHudWidget()->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	MapStep = 0;
+	GetWorldTimerManager().SetTimer(MapTimer, this, &AFNBRPlayerController::MapShotTick, 1.5f, true, 4.f);
+#endif
+}
+
+void AFNBRPlayerController::MapShotTick()
+{
+	// Even steps move the camera, odd steps take the shot (streaming and auto exposure get a moment).
+	const int32 S = MapStep++;
+	const int32 I = S / 2;
+	if (!MapStops.IsValidIndex(I) || !FlyCamera)
+	{
+		UE_LOG(LogTemp, Display, TEXT("FNMapShots: DONE (%d)"), MapStops.Num());
+		GetWorldTimerManager().ClearTimer(MapTimer);
+		return;
+	}
+	if (S % 2 == 0)
+	{
+		FlyCamera->SetActorLocationAndRotation(MapStops[I].Loc, MapStops[I].Rot);
+		SetViewTarget(FlyCamera);
+		return;
+	}
+	const FString Path = FPaths::ProjectSavedDir() / TEXT("MapShots") / (MapStops[I].Label + TEXT(".png"));
+	FScreenshotRequest::RequestScreenshot(Path, false, false);
+	UE_LOG(LogTemp, Display, TEXT("FNMapShots: %s"), *Path);
+}
