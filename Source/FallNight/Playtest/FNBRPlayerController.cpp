@@ -45,6 +45,13 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
 #include "UnrealClient.h"
+#include "Engine/PostProcessVolume.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/SkyLight.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "RenderTimer.h"
 #include "DynamicRHI.h"
 #include "HAL/FileManager.h"
@@ -1811,7 +1818,61 @@ void AFNBRPlayerController::MapShotTick()
 		SetViewTarget(FlyCamera);
 		return;
 	}
-	const FString Path = FPaths::ProjectSavedDir() / TEXT("MapShots") / (MapStops[I].Label + TEXT(".png"));
+	FString Sub;
+	FParse::Value(FCommandLine::Get(), TEXT("FNMapShotsDir="), Sub);
+	const FString Path = FPaths::ProjectSavedDir() / TEXT("MapShots") / Sub / (MapStops[I].Label + TEXT(".png"));
 	FScreenshotRequest::RequestScreenshot(Path, false, false);
-	UE_LOG(LogTemp, Display, TEXT("FNMapShots: %s"), *Path);
+	// Frame rate over the 1.5 s since the camera moved here.
+	static uint64 LastFrames = 0;
+	static double LastTime = 0.0;
+	const double NowT = FPlatformTime::Seconds();
+	const double Fps = LastTime > 0.0 ? double(GFrameCounter - LastFrames) / (NowT - LastTime) : 0.0;
+	LastFrames = GFrameCounter;
+	LastTime = NowT;
+	UE_LOG(LogTemp, Display, TEXT("FNMapShots: %s  fps %.0f"), *Path, Fps);
+}
+
+void AFNBRPlayerController::FNLook(float Sky, float Fog, float Sun, float ExposureBias, int32 bLumen, float SunPitch, float SunKelvin)
+{
+#if !UE_BUILD_SHIPPING
+	for (TActorIterator<ASkyLight> It(GetWorld()); It; ++It)
+	{
+		if (Sky >= 0.f) { It->GetLightComponent()->SetIntensity(Sky); It->GetLightComponent()->RecaptureSky(); }
+		UE_LOG(LogTemp, Display, TEXT("FNLook: sky %.2f"), It->GetLightComponent()->Intensity);
+	}
+	for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It; ++It)
+	{
+		if (Fog >= 0.f) { It->GetComponent()->SetFogDensity(Fog); }
+		UE_LOG(LogTemp, Display, TEXT("FNLook: fog %.4f"), It->GetComponent()->FogDensity);
+	}
+	for (TActorIterator<ADirectionalLight> It(GetWorld()); It; ++It)
+	{
+		if (Sun >= 0.f) { It->GetLightComponent()->SetIntensity(Sun); }
+		if (SunPitch < 0.f)
+		{
+			FRotator R = It->GetActorRotation();
+			R.Pitch = SunPitch;
+			It->SetActorRotation(R);
+		}
+		if (SunKelvin > 0.f)
+		{
+			It->GetLightComponent()->SetLightColor(FLinearColor::White);
+			It->GetLightComponent()->bUseTemperature = true;
+			It->GetLightComponent()->SetTemperature(SunKelvin);
+		}
+		UE_LOG(LogTemp, Display, TEXT("FNLook: sun %.2f"), It->GetLightComponent()->Intensity);
+	}
+	for (TActorIterator<APostProcessVolume> It(GetWorld()); It; ++It)
+	{
+		FPostProcessSettings& PP = It->Settings;
+		if (ExposureBias > -50.f)
+		{
+			PP.bOverride_AutoExposureBias = true;
+			PP.AutoExposureBias = ExposureBias;
+		}
+		PP.bOverride_DynamicGlobalIlluminationMethod = true;
+		PP.DynamicGlobalIlluminationMethod = bLumen ? EDynamicGlobalIlluminationMethod::Lumen : EDynamicGlobalIlluminationMethod::None;
+		UE_LOG(LogTemp, Display, TEXT("FNLook: pp exposure %.2f gi %d unbound %d"), PP.AutoExposureBias, (int32)PP.DynamicGlobalIlluminationMethod, It->bUnbound ? 1 : 0);
+	}
+#endif
 }

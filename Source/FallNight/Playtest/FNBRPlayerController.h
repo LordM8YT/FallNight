@@ -203,6 +203,8 @@ public:
 	int32 MapStep = 0;
 	FTimerHandle MapTimer;
 	void MapShotTick();
+	/** Test: try a lighting look at runtime (sky light intensity, fog density, sun intensity, exposure bias, 1 = Lumen GI via the post process volume). Values < 0 keep the map's. */
+	UFUNCTION(Exec) void FNLook(float Sky, float Fog, float Sun, float ExposureBias, int32 bLumen, float SunPitch = 0.f, float SunKelvin = 0.f);
 	UFUNCTION(Server, Reliable) void ServerDebugGoRadio(int32 Index);
 
 protected:
