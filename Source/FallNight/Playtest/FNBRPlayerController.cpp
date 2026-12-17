@@ -34,6 +34,11 @@
 #include "GenericPlatform/GenericPlatformProcess.h"
 #include "HAL/PlatformProcess.h"
 #include "Net/UnrealNetwork.h"
+#include "OnlineSubsystem.h"
+#include "OnlineSubsystemUtils.h"
+#include "OnlineSubsystemNames.h"
+#include "Interfaces/OnlineExternalUIInterface.h"
+#include "Interfaces/OnlineSessionInterface.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
 #include "UnrealClient.h"
@@ -295,6 +300,11 @@ void AFNBRPlayerController::UpdateLoopVolumes(){
 
 void AFNBRPlayerController::RestoreGameInput()
 {
+	if (LobbyWidget)
+	{
+		ApplyLobbyInputMode();
+		return;
+	}
 	SetIgnoreMoveInput(false);
 	SetIgnoreLookInput(false);
 	// The end screen (ELIMINATED / MATCH OVER) can still be open behind the pause menu; it needs the
@@ -426,6 +436,24 @@ void AFNBRPlayerController::PlayerTick(float DeltaTime)
 	{
 		UpdateMenuCamera(DeltaTime);
 	}
+	{
+		// Lobby screen: open in the warm-up phase unless the player chose WARM UP.
+		const AFNGameState* LGS = GetWorld()->GetGameState<AFNGameState>();
+		const bool bLobbyPhase = LGS && (LGS->Phase == EFNMatchPhase::WaitingForPlayers || LGS->Phase == EFNMatchPhase::Countdown);
+		if (!bLobbyPhase)
+		{
+			bLobbyWarmup = false;
+		}
+		const bool bWant = ShouldShowLobby();
+		if (bWant != (LobbyWidget != nullptr))
+		{
+			SetLobbyOpen(bWant);
+		}
+		if (LobbyWidget)
+		{
+			UpdateLobbyCamera(DeltaTime, false);
+		}
+	}
 	const float Now = GetWorld()->GetRealTimeSeconds();
 	if (Now >= NextVolumeUpdate)
 	{
@@ -525,6 +553,27 @@ void AFNBRPlayerController::FNEnd()
 	if (AFNBRGameMode* GM = GetWorld()->GetAuthGameMode<AFNBRGameMode>())
 	{
 		GM->ForceEnd();
+	}
+}
+
+void AFNBRPlayerController::FNReady(int32 bOn)
+{
+	ServerSetReady(bOn != 0);
+}
+
+void AFNBRPlayerController::FNPostMatch(int32 Choice)
+{
+	ServerSetPostMatchChoice((uint8)FMath::Clamp(Choice, 0, 2));
+}
+
+void AFNBRPlayerController::FNQuickPlay()
+{
+	if (UGameInstance* GI = GetGameInstance())
+	{
+		if (UFNPlaytestSessionSubsystem* Sessions = GI->GetSubsystem<UFNPlaytestSessionSubsystem>())
+		{
+			Sessions->QuickPlay();
+		}
 	}
 }
 
@@ -1141,4 +1190,222 @@ void AFNBRPlayerController::FNDebugInteract()
 	{
 		Me->DebugInteract();
 	}
+}
+
+// ---------------------------------------------------------------- Lobby screen
+
+void AFNBRPlayerController::ServerSetReady_Implementation(bool bReady)
+{
+	if (AFNBRGameMode* GM = GetWorld()->GetAuthGameMode<AFNBRGameMode>())
+	{
+		GM->SetPlayerReady(GetPlayerState<AFNPlayerState>(), bReady);
+	}
+}
+
+void AFNBRPlayerController::ServerSetPostMatchChoice_Implementation(uint8 Choice)
+{
+	if (AFNBRGameMode* GM = GetWorld()->GetAuthGameMode<AFNBRGameMode>())
+	{
+		GM->SetPostMatchChoice(GetPlayerState<AFNPlayerState>(), Choice);
+	}
+}
+
+void AFNBRPlayerController::ServerSetSkin_Implementation(int32 Index)
+{
+	if (AFNBRGameMode* GM = GetWorld()->GetAuthGameMode<AFNBRGameMode>())
+	{
+		GM->SetPlayerSkin(this, Index);
+	}
+}
+
+bool AFNBRPlayerController::IsMatchHost() const
+{
+	return HasAuthority() && IsLocalController() && GetNetMode() != NM_Client;
+}
+
+bool AFNBRPlayerController::ShouldShowLobby() const
+{
+	if (!IsLocalController() || MainMenu || bLobbyWarmup || FlyIndex != INDEX_NONE || StairIndex != INDEX_NONE
+		|| FParse::Param(FCommandLine::Get(), TEXT("NoLobby")) || FParse::Param(FCommandLine::Get(), TEXT("FNAutoTest")))
+	{
+		return false;
+	}
+	const AFNGameState* GS = GetWorld()->GetGameState<AFNGameState>();
+	const AFNCharacter* Char = Cast<AFNCharacter>(GetPawn());
+	return GS && Char && !Char->IsDead() && (GS->Phase == EFNMatchPhase::WaitingForPlayers || GS->Phase == EFNMatchPhase::Countdown);
+}
+
+void AFNBRPlayerController::ApplyLobbyInputMode()
+{
+	if (!LobbyWidget)
+	{
+		return;
+	}
+	FInputModeUIOnly Mode;
+	Mode.SetWidgetToFocus(LobbyWidget->TakeWidget());
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	SetInputMode(Mode);
+	SetShowMouseCursor(true);
+}
+
+void AFNBRPlayerController::SetLobbyOpen(bool bOpen)
+{
+	AFNHUD* H = Cast<AFNHUD>(GetHUD());
+	if (bOpen)
+	{
+		LobbyWidget = CreateWidget<UFNLobbyWidget>(this, UFNLobbyWidget::StaticClass());
+		if (!LobbyWidget)
+		{
+			return;
+		}
+		LobbyWidget->AddToViewport(30);
+		if (H && H->GetHudWidget())
+		{
+			H->GetHudWidget()->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		FActorSpawnParameters P;
+		P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		LobbyCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity, P);
+		if (LobbyCamera)
+		{
+			LobbyCamera->GetCameraComponent()->SetFieldOfView(55.f);
+			LobbyCamera->GetCameraComponent()->bConstrainAspectRatio = false;
+		}
+		// Turn the character towards the most open direction so the camera in front of it is not inside a wall.
+		if (APawn* MyPawn = GetPawn())
+		{
+			const FVector Head = MyPawn->GetActorLocation() + FVector(0.f, 0.f, 40.f);
+			float BestFree = -1.f;
+			float BestYaw = GetControlRotation().Yaw;
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(FNLobbyCam), false, MyPawn);
+			for (int32 i = 0; i < 12; ++i)
+			{
+				const float Yaw = GetControlRotation().Yaw + i * 30.f;
+				const FVector Dir = FRotator(0.f, Yaw, 0.f).Vector();
+				FHitResult Hit;
+				const float Free = GetWorld()->LineTraceSingleByChannel(Hit, Head, Head + Dir * 600.f, ECC_Camera, Q) ? Hit.Distance : 600.f;
+				if (Free > BestFree + 1.f)
+				{
+					BestFree = Free;
+					BestYaw = Yaw;
+				}
+			}
+			SetControlRotation(FRotator(-5.f, BestYaw, 0.f));
+		}
+		UpdateLobbyCamera(0.f, true);
+		if (LobbyCamera)
+		{
+			SetViewTargetWithBlend(LobbyCamera, 0.6f, VTBlend_EaseInOut, 2.f);
+		}
+		ApplyLobbyInputMode();
+		// The skin picked last time (stored locally) goes to the server once per session.
+		if (!bSentSkinPreference)
+		{
+			bSentSkinPreference = true;
+			const UFNGameUserSettings* S = UFNGameUserSettings::Get();
+			if (S && S->PreferredSkin >= 0 && S->PreferredSkin < AFNCharacter::NumSkinChoices)
+			{
+				ServerSetSkin(S->PreferredSkin);
+			}
+		}
+	}
+	else
+	{
+		LobbyWidget->RemoveFromParent();
+		LobbyWidget = nullptr;
+		if (LobbyCamera)
+		{
+			LobbyCamera->Destroy();
+			LobbyCamera = nullptr;
+		}
+		if (H && H->GetHudWidget())
+		{
+			H->GetHudWidget()->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		}
+		if (APawn* MyPawn = GetPawn())
+		{
+			SetViewTargetWithBlend(MyPawn, 0.4f, VTBlend_EaseInOut, 2.f);
+		}
+		if (!PauseMenu)
+		{
+			RestoreGameInput();
+		}
+	}
+}
+
+void AFNBRPlayerController::UpdateLobbyCamera(float DeltaTime, bool bSnap)
+{
+	const APawn* MyPawn = GetPawn();
+	if (!LobbyCamera || !MyPawn)
+	{
+		return;
+	}
+	// In front of the character, a little to its right, so it stands right of centre with the UI on the left (Fortnite-style).
+	const FVector Fwd = FRotator(0.f, MyPawn->GetActorRotation().Yaw, 0.f).Vector();
+	const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd);
+	const FVector Chest = MyPawn->GetActorLocation() + FVector(0.f, 0.f, 25.f);
+	FVector Desired = Chest + Fwd * 330.f + Right * 95.f + FVector(0.f, 0.f, 15.f);
+	FHitResult Hit;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(FNLobbyCam), false, MyPawn);
+	if (GetWorld()->SweepSingleByChannel(Hit, Chest, Desired, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(12.f), Q))
+	{
+		Desired = Hit.Location;
+	}
+	const FRotator Rot = (-Fwd).Rotation() + FRotator(-3.f, 0.f, 0.f);
+	const FVector Loc = bSnap ? Desired : FMath::VInterpTo(LobbyCamera->GetActorLocation(), Desired, DeltaTime, 6.f);
+	LobbyCamera->SetActorLocationAndRotation(Loc, Rot);
+}
+
+void AFNBRPlayerController::LobbyWarmUp()
+{
+	bLobbyWarmup = true;
+	SetLobbyOpen(false);
+}
+
+void AFNBRPlayerController::OpenLobbyScreen()
+{
+	bLobbyWarmup = false;
+	if (PauseMenu)
+	{
+		SetPauseMenuOpen(false);
+	}
+}
+
+void AFNBRPlayerController::LobbyCycleSkin(int32 Dir)
+{
+	const AFNPlayerState* PS = GetPlayerState<AFNPlayerState>();
+	const AFNCharacter* Char = Cast<AFNCharacter>(GetPawn());
+	const int32 N = AFNCharacter::NumSkinChoices;
+	const int32 Current = PS && PS->PreferredSkin >= 0 ? PS->PreferredSkin : (Char ? Char->SkinIndex : 0);
+	const int32 Next = ((Current + Dir) % N + N) % N;
+	ServerSetSkin(Next);
+	if (UFNGameUserSettings* S = UFNGameUserSettings::Get())
+	{
+		S->PreferredSkin = Next;
+		S->SaveSettings();
+	}
+}
+
+bool AFNBRPlayerController::LobbyInviteFriends(FString& OutReason)
+{
+	IOnlineSubsystem* OSS = Online::GetSubsystem(GetWorld());
+	if (!OSS || OSS->GetSubsystemName() != STEAM_SUBSYSTEM)
+	{
+		OutReason = FNLoc(TEXT("Steam is not running. Friends can join with Join by IP."), TEXT("Steam kjører ikke. Venner kan bli med via Join by IP."));
+		return false;
+	}
+	const IOnlineSessionPtr Sessions = OSS->GetSessionInterface();
+	if (!Sessions.IsValid() || !Sessions->GetNamedSession(NAME_GameSession))
+	{
+		OutReason = FNLoc(TEXT("This match is not a Steam match. Host with Steam from the main menu to invite friends."),
+			TEXT("Dette er ikke en Steam-kamp. Host med Steam fra hovedmenyen for å invitere venner."));
+		return false;
+	}
+	const IOnlineExternalUIPtr UI = OSS->GetExternalUIInterface();
+	if (!UI.IsValid() || !UI->ShowInviteUI(0, NAME_GameSession))
+	{
+		OutReason = FNLoc(TEXT("Could not open the Steam overlay (Shift+Tab)."), TEXT("Klarte ikke å åpne Steam-overlayet (Shift+Tab)."));
+		return false;
+	}
+	return true;
 }

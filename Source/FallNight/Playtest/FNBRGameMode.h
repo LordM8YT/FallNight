@@ -42,6 +42,13 @@ public:
 	UPROPERTY(EditAnywhere, Config, Category="Respawn") int32 RespawnCutoffPhase = 3;
 	UPROPERTY(EditAnywhere, Config, Category="Respawn") FName RespawnWeapon = TEXT("Pistol");
 
+	/** Sky drop: match spawns start this far above their spawn point and glide down (players pick where they land).
+	 *  0 or bDeployFromSky=False = spawn on the ground as before. Off in -FNAutoTest so the scripted test stays deterministic. */
+	UPROPERTY(EditAnywhere, Config, Category="Deploy") bool bDeployFromSky = true;
+	UPROPERTY(EditAnywhere, Config, Category="Deploy") float DeployHeight = 20000.f;
+	/** Respawns (Resurgence) drop in from a lower height so the wait is not doubled. */
+	UPROPERTY(EditAnywhere, Config, Category="Deploy") float RespawnDeployHeight = 9000.f;
+
 	/** Runs a scripted self-test with 2-3 PIE clients (also on with -FNAutoTest). Never on in shipping. */
 	UPROPERTY(EditAnywhere, Category="Test") bool bAutoTest = false;
 
@@ -63,6 +70,9 @@ public:
 	UPROPERTY(EditAnywhere, Config, Category="Zone") float ZoneStartMargin = 1000.f;
 	/** Seconds after match start before the storm "forms" and the first safe zone is shown (genre standard: the whole island is safe until then). Not scaled. */
 	UPROPERTY(EditAnywhere, Config, Category="Zone") float ZoneFormSeconds = 120.f;
+	/** Storm form time for a small lobby (ZoneSmallLobbyPlayers or fewer); interpolated up to ZoneFormSeconds for a full lobby.
+	 *  With 2-4 players two minutes of nothing felt long. <= 0 = always ZoneFormSeconds. */
+	UPROPERTY(EditAnywhere, Config, Category="Zone") float ZoneSmallLobbyFormSeconds = 75.f;
 	/** Damage per second while the head is under the sea surface (Z = SeaLevel). */
 	UPROPERTY(EditAnywhere, Config, Category="Zone") float WaterDamagePerSecond = 8.f;
 
@@ -79,6 +89,18 @@ public:
 	void ForceEnd();
 	void SetMinPlayers(int32 NewMin);
 	void SetRespawnEnabled(bool bEnabled);
+
+	// Lobby (called from AFNBRPlayerController server RPCs).
+	void SetPlayerReady(AFNPlayerState* PS, bool bReady);
+	/** 1 = play again, 2 = return to lobby. Allowed on the end screen and when eliminated mid-match. */
+	void SetPostMatchChoice(AFNPlayerState* PS, uint8 Choice);
+	void SetPlayerSkin(AController* C, int32 SkinIndex);
+	/** Everyone connected pressed PLAY. */
+	bool AllPlayersReady() const;
+	/** Everyone connected picked PLAY AGAIN or RETURN TO LOBBY on the end screen. */
+	bool AllPlayersChose() const;
+	/** Seconds the results screen stays up at least, even when everyone has chosen. */
+	UPROPERTY(EditAnywhere, Config, Category="Match") float MinResultsSeconds = 4.f;
 
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
 	virtual void InitGameState() override;
@@ -106,6 +128,11 @@ protected:
 
 	void ClearWorldForNewRound();
 	void RespawnInMatch(TWeakObjectPtr<AController> Controller);
+	/** A player waiting to respawn whose respawn will not happen (cutoff reached, or refused): out for good, with a placement. */
+	void EliminateWaitingPlayer(AFNPlayerState* PS);
+	/** Every player still waiting for a respawn once the respawn window has closed. */
+	void EliminateAllWaitingPlayers();
+	float ZoneFormSecondsThisMatch = 120.f;
 	bool PickRespawnTransform(FTransform& Out) const;
 	void SpawnLoot(int32 Seed);
 	/** Chance that a generated town house gets a loot chest each match. */

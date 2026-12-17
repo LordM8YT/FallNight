@@ -110,7 +110,21 @@ float UFNMovementComponent::GetMaxSpeed() const
 		}
 		return RunSpeed;
 	}
+	if (bDeploying && MovementMode == MOVE_Falling)
+	{
+		return DeployGlideSpeed;
+	}
 	return Super::GetMaxSpeed();
+}
+
+FVector UFNMovementComponent::NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const
+{
+	FVector Result = Super::NewFallVelocity(InitialVelocity, Gravity, DeltaTime);
+	if (bDeploying)
+	{
+		Result.Z = FMath::Max(Result.Z, -DeployFallSpeed);
+	}
+	return Result;
 }
 
 void UFNMovementComponent::UpdateFromCompressedFlags(uint8 Flags)

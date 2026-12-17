@@ -98,6 +98,15 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="FallNight|Weapon") float InteractRange = 300.f;
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category="FallNight") bool bIsAiming = false;
+
+	/** Sky drop: true from a match spawn/respawn in the air until the first landing. Server sets it before the
+	 *  pawn first replicates, so the owning client predicts the capped fall from its first move. */
+	UPROPERTY(ReplicatedUsing=OnRep_Deploying, BlueprintReadOnly, Category="FallNight") bool bDeploying = false;
+	UFUNCTION() void OnRep_Deploying();
+	/** Server: start the sky drop (call right after spawning the pawn in the air). */
+	void StartDeploy();
+	UPROPERTY(EditDefaultsOnly, Category="FallNight|Camera") float DeployArmLength = 650.f;
+	UPROPERTY(EditDefaultsOnly, Category="FallNight|Deploy") float DeployAirControl = 1.f;
 	/** Local time of the last shot, for animation. */
 	UPROPERTY(BlueprintReadOnly, Category="FallNight") float LastShotTime = -100.f;
 
@@ -109,6 +118,11 @@ public:
 	void DebugSetLeftGrip(FName Id, const FVector& V);
 	void DebugSetHipTilt(const FRotator& R) { HipTilt = R; }
 	void DebugSetSkin(int32 Index) { SkinIndex = static_cast<uint8>(FMath::Clamp(Index, 0, Skins.Num() - 1)); ApplySkin(); }
+	/** Server: lobby skin choice (replicated through SkinIndex). */
+	void SetSkinServer(int32 Index);
+	/** Display names for the lobby skin picker, same order as Skins. */
+	static FString SkinDisplayName(int32 Index);
+	static constexpr int32 NumSkinChoices = 4;
 	/** Test: log hand/finger bones in weapon space and the weapon's bounds. */
 	void DebugDumpHands() const;
 	UFUNCTION(BlueprintPure, Category="FallNight") bool HasWeaponEquipped() const;
@@ -196,6 +210,9 @@ protected:
 	UFUNCTION() void HandleDied(AController* Killer, AActor* Victim, FName WeaponId, bool bHeadshot);
 	void HandleInventoryChanged();
 	void UpdateWeaponVisual();
+
+	void ApplyDeployState();
+	float DefaultAirControl = -1.f;
 
 	void UpdateLoopAnims();
 	// Pushes weapon type and aiming into the anim blueprint (IsArmed / IsPistol / IsShotgun / IsAiming / WeaponType).

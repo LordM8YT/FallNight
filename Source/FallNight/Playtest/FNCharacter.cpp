@@ -163,11 +163,51 @@ void AFNCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(AFNCharacter, bIsAiming, COND_SkipOwner);
 	DOREPLIFETIME(AFNCharacter, SkinIndex);
+	DOREPLIFETIME(AFNCharacter, bDeploying);
 }
 
 void AFNCharacter::OnRep_SkinIndex()
 {
 	ApplySkin();
+}
+
+void AFNCharacter::StartDeploy()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	bDeploying = true;
+	ApplyDeployState();
+	ForceNetUpdate();
+}
+
+void AFNCharacter::OnRep_Deploying()
+{
+	ApplyDeployState();
+}
+
+void AFNCharacter::ApplyDeployState()
+{
+	UFNMovementComponent* Move = GetFNMovement();
+	if (!Move)
+	{
+		return;
+	}
+	if (DefaultAirControl < 0.f)
+	{
+		DefaultAirControl = Move->AirControl;
+	}
+	Move->bDeploying = bDeploying;
+	Move->AirControl = bDeploying ? DeployAirControl : DefaultAirControl;
+	if (bDeploying)
+	{
+		Move->bWantsToSprint = false;
+		if (Move->MovementMode != MOVE_Falling && Move->UpdatedComponent && Move->HasValidData())
+		{
+			Move->SetMovementMode(MOVE_Falling);
+		}
+	}
 }
 
 void AFNCharacter::ApplySkin()
@@ -243,6 +283,41 @@ void AFNCharacter::PossessedBy(AController* NewController)
 	if (const AFNBRGameMode* GM = GetWorld()->GetAuthGameMode<AFNBRGameMode>())
 	{
 		Health->bCanTakeDamage = GM->IsDamageEnabled();
+	}
+	// Same look every round: the lobby choice, or the first random roll, sticks to the player.
+	if (AFNPlayerState* PS = NewController ? NewController->GetPlayerState<AFNPlayerState>() : nullptr)
+	{
+		if (Skins.IsValidIndex(PS->PreferredSkin))
+		{
+			SetSkinServer(PS->PreferredSkin);
+		}
+		else
+		{
+			PS->PreferredSkin = SkinIndex;
+			PS->ForceNetUpdate();
+		}
+	}
+}
+
+void AFNCharacter::SetSkinServer(int32 Index)
+{
+	if (!HasAuthority() || !Skins.IsValidIndex(Index))
+	{
+		return;
+	}
+	SkinIndex = static_cast<uint8>(Index);
+	ApplySkin();
+	ForceNetUpdate();
+}
+
+FString AFNCharacter::SkinDisplayName(int32 Index)
+{
+	switch (Index)
+	{
+	case 1: return TEXT("MERCENARY");
+	case 2: return TEXT("GHILLIE");
+	case 3: return TEXT("REDNECK");
+	default: return TEXT("SOLDIER");
 	}
 }
 
@@ -697,6 +772,16 @@ void AFNCharacter::UpdateFootsteps(float DeltaSeconds)
 void AFNCharacter::Landed(const FHitResult& Hit)
 {
 	Super::Landed(Hit);
+	if (bDeploying && (HasAuthority() || IsLocallyControlled()))
+	{
+		// Drop over: back to normal movement. The owning client ends it too so its prediction matches the server.
+		bDeploying = false;
+		ApplyDeployState();
+		if (HasAuthority())
+		{
+			ForceNetUpdate();
+		}
+	}
 	const float FallSpeed = FMath::Abs(GetVelocity().Z);
 	FNAudio::Land(GetWorld(), Hit.ImpactPoint, FMath::Clamp(FallSpeed / 900.f, .3f, 1.f));
 }
@@ -743,7 +828,7 @@ void AFNCharacter::DoLook(float Yaw, float Pitch)
 
 void AFNCharacter::UpdateCamera(float DeltaSeconds)
 {
-	const float TargetLength = bIsAiming ? AimArmLength : HipArmLength;
+	const float TargetLength = bDeploying ? DeployArmLength : (bIsAiming ? AimArmLength : HipArmLength);
 	const UFNGameUserSettings* S = UFNGameUserSettings::Get();
 	const float Hip = S ? FMath::Clamp(S->FieldOfView, 70.f, 110.f) : HipFOV;
 	const float TargetFOV = bIsAiming ? Hip * (AimFOV / HipFOV) : Hip;

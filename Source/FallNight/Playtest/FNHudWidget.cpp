@@ -396,7 +396,28 @@ void UFNHudWidget::BuildTree()
 	}
 	EB->AddChildToVerticalBox(EndTitle)->SetHorizontalAlignment(HAlign_Center);
 	EB->AddChildToVerticalBox(EndPlace)->SetHorizontalAlignment(HAlign_Center);
-	EB->AddChildToVerticalBox(EndStats)->SetPadding(FMargin(0, 6, 0, 22));
+	EB->AddChildToVerticalBox(EndStats)->SetPadding(FMargin(0, 6, 0, 14));
+	EndBoard = MakeText(TEXT("EndBoard"), 14, Bone, false);
+	EndBoard->SetJustification(ETextJustify::Center);
+	EB->AddChildToVerticalBox(EndBoard)->SetPadding(FMargin(0, 0, 0, 18));
+	{
+		// PLAY AGAIN / RETURN TO LOBBY (the main choice, above the feedback buttons).
+		UHorizontalBox* Choice = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("EndChoice"));
+		USizeBox* ChoiceSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ChoiceSize"));
+		ChoiceSize->SetWidthOverride(640.f); ChoiceSize->SetHeightOverride(58.f);
+		ChoiceSize->AddChild(Choice);
+		PlayAgainButton = MakeButton(TEXT("BtnPlayAgain"), FNLoc(TEXT("PLAY AGAIN"), TEXT("SPILL IGJEN")), FLinearColor(.86f, .42f, .06f, 1.f), Choice);
+		PlayAgainButton->OnClicked.AddDynamic(this, &UFNHudWidget::OnPlayAgainClicked);
+		ReturnLobbyButton = MakeButton(TEXT("BtnReturnLobby"), FNLoc(TEXT("RETURN TO LOBBY"), TEXT("TILBAKE TIL LOBBYEN")), FLinearColor(.16f, .18f, .2f, 1.f), Choice);
+		ReturnLobbyButton->OnClicked.AddDynamic(this, &UFNHudWidget::OnReturnLobbyClicked);
+		PlayAgainLabel = Cast<UTextBlock>(PlayAgainButton->GetChildAt(0));
+		ReturnLobbyLabel = Cast<UTextBlock>(ReturnLobbyButton->GetChildAt(0));
+		for (UTextBlock* L : { PlayAgainLabel.Get(), ReturnLobbyLabel.Get() })
+		{
+			if (L) { L->SetFont(Font(18, true, true)); }
+		}
+		EB->AddChildToVerticalBox(ChoiceSize)->SetPadding(FMargin(0, 0, 0, 4));
+	}
 	USizeBox* AskSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("AskSize"));
 	AskSize->SetWidthOverride(620.f);
 	AskSize->AddChild(Ask);
@@ -453,7 +474,7 @@ void UFNHudWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	// Hidden behind the main menu.
 	if (const AFNBRPlayerController* MenuPC = Cast<AFNBRPlayerController>(GetOwningPlayer()))
 	{
-		if (MenuPC->IsInMainMenu())
+		if (MenuPC->IsInMainMenu() || MenuPC->IsLobbyOpen())
 		{
 			SetVisibility(ESlateVisibility::Collapsed);
 			return;
@@ -800,6 +821,18 @@ void UFNHudWidget::UpdateCenter()
 		SubText->SetVisibility(ESlateVisibility::Collapsed);   // the lobby panel shows this now
 		LastCountdownSecond = -1;
 	}
+	else if (const AFNCharacter* DropChar = Cast<AFNCharacter>(PC->GetPawn()); DropChar && DropChar->bDeploying && GS->Phase == EFNMatchPhase::InProgress)
+	{
+		// Sky drop: altitude and how to steer.
+		FHitResult Ground;
+		FCollisionQueryParams GQ(SCENE_QUERY_STAT(FNDropAlt), false, DropChar);
+		const FVector From = DropChar->GetActorLocation();
+		const float Alt = GetWorld()->LineTraceSingleByChannel(Ground, From, From - FVector(0, 0, 50000.f), ECC_Visibility, GQ) ? Ground.Distance / 100.f : From.Z / 100.f;
+		BigText->SetText(FText::FromString(FString::Printf(TEXT("%.0f m"), Alt)));
+		SubText->SetText(FText::FromString(FNLoc(TEXT("DROPPING IN  -  steer with WASD and land where you want"), TEXT("HOPPER UT  -  styr med WASD og land der du vil"))));
+		BigText->SetVisibility(ESlateVisibility::HitTestInvisible);
+		SubText->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
 	else
 	{
 		BigText->SetVisibility(ESlateVisibility::Collapsed);
@@ -843,6 +876,10 @@ void UFNHudWidget::UpdateEndScreen()
 	{
 		EndForKey = Key;
 		bEndDismissed = false;
+		if (!bEnded)
+		{
+			LocalPostMatchChoice = 0;
+		}
 	}
 	const bool bShow = (bOut || bEnded) && !bEndDismissed;
 	if (bShow != bEndOpen)
@@ -895,6 +932,71 @@ void UFNHudWidget::UpdateEndScreen()
 	EndTimer->SetText(FText::FromString(bEnded ? FString::Printf(TEXT("%s %d s"), *FNLoc(TEXT("Next match lobby in"), TEXT("Tilbake til venterommet om")), FMath::CeilToInt(GS->GetPhaseSecondsLeft()))
 		: FNLoc(TEXT("You can keep watching the match."), TEXT("Du kan fortsette å se på kampen."))));
 	SpectateButton->SetVisibility(bOut && !bEnded ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+
+	// PLAY AGAIN / RETURN TO LOBBY. Eliminated mid-match: PLAY AGAIN queues you (ready in the next lobby).
+	const uint8 Choice = PS && PS->PostMatchChoice != 0 ? PS->PostMatchChoice : LocalPostMatchChoice;
+	ReturnLobbyButton->SetVisibility(bEnded ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	if (PlayAgainLabel)
+	{
+		PlayAgainLabel->SetText(FText::FromString(Choice == 1 ? FNLoc(TEXT("PLAY AGAIN  -  READY"), TEXT("SPILL IGJEN  -  KLAR")) : FNLoc(TEXT("PLAY AGAIN"), TEXT("SPILL IGJEN"))));
+	}
+	PlayAgainButton->SetBackgroundColor(Choice == 1 ? FLinearColor(.14f, .52f, .24f, 1.f) : FLinearColor(.86f, .42f, .06f, 1.f));
+	ReturnLobbyButton->SetBackgroundColor(Choice == 2 ? FLinearColor(.3f, .34f, .4f, 1.f) : FLinearColor(.16f, .18f, .2f, 1.f));
+	if (bEnded)
+	{
+		const int32 Left = FMath::CeilToInt(GS->GetPhaseSecondsLeft());
+		EndTimer->SetText(FText::FromString(Choice == 0
+			? FString::Printf(TEXT("%s %d s"), *FNLoc(TEXT("Back to the lobby in"), TEXT("Tilbake til lobbyen om")), Left)
+			: FString::Printf(TEXT("%s  -  %s %d s"), *FNLoc(TEXT("Waiting for the others"), TEXT("Venter på de andre")), *FNLoc(TEXT("lobby in"), TEXT("lobby om")), Left)));
+	}
+
+	// Scoreboard: everyone by placement (still alive mid-match = no placement yet), then kills.
+	struct FLine { FString Name; int32 Place; int32 Kills; int32 Damage; bool bMe; };
+	TArray<FLine> Lines;
+	for (const APlayerState* P : GS->PlayerArray)
+	{
+		if (const AFNPlayerState* FP = Cast<AFNPlayerState>(P))
+		{
+			Lines.Add({ FP->GetPlayerName(), FP->Placement, FP->Kills, FP->DamageDealt, FP == PS });
+		}
+	}
+	Lines.Sort([](const FLine& A, const FLine& B)
+	{
+		const int32 PA = A.Place > 0 ? A.Place : 0, PB = B.Place > 0 ? B.Place : 0;
+		if (PA != PB) { return PA == 0 ? true : (PB == 0 ? false : PA < PB); }
+		return A.Kills > B.Kills;
+	});
+	FString Board;
+	const int32 Shown = FMath::Min(Lines.Num(), 6);
+	for (int32 i = 0; i < Shown; ++i)
+	{
+		const FLine& L = Lines[i];
+		const FString PlaceStr = L.Place > 0 ? FString::Printf(TEXT("#%d"), L.Place) : FNLoc(TEXT("ALIVE"), TEXT("I LIVE"));
+		Board += FString::Printf(TEXT("%s%s%s   %s   %d kills  -  %d %s%s"), i ? TEXT("\n") : TEXT(""), L.bMe ? TEXT("> ") : TEXT(""),
+			*PlaceStr, *L.Name.Left(20), L.Kills, L.Damage, *FNLoc(TEXT("dmg"), TEXT("skade")), L.bMe ? TEXT(" <") : TEXT(""));
+	}
+	EndBoard->SetText(FText::FromString(Board));
+	EndBoard->SetVisibility(Lines.Num() > 1 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+}
+
+void UFNHudWidget::OnPlayAgainClicked()
+{
+	FNAudio::UIClick(GetWorld(), true);
+	LocalPostMatchChoice = 1;
+	if (AFNBRPlayerController* PC = Cast<AFNBRPlayerController>(GetOwningPlayer()))
+	{
+		PC->ServerSetPostMatchChoice(1);
+	}
+}
+
+void UFNHudWidget::OnReturnLobbyClicked()
+{
+	FNAudio::UIClick(GetWorld(), true);
+	LocalPostMatchChoice = 2;
+	if (AFNBRPlayerController* PC = Cast<AFNBRPlayerController>(GetOwningPlayer()))
+	{
+		PC->ServerSetPostMatchChoice(2);
+	}
 }
 
 void UFNHudWidget::OnSpectateClicked()
@@ -1325,11 +1427,11 @@ void UFNHudWidget::UpdateLobby()
 	}
 	else if (Count < GS->MinPlayersToStart)
 	{
-		Hint = FString::Printf(TEXT("%s %d %s"), *FNLoc(TEXT("Starts automatically at"), TEXT("Starter automatisk ved")), GS->MinPlayersToStart, *FNLoc(TEXT("players. Run around and warm up - no damage in the lobby."), TEXT("spillere. Løp rundt og varm opp - ingen skade i venterommet.")));
+		Hint = FString::Printf(TEXT("%s %d %s"), *FNLoc(TEXT("Needs"), TEXT("Trenger")), GS->MinPlayersToStart, *FNLoc(TEXT("players. Warm up here - no damage. Esc > Back to lobby screen to press PLAY."), TEXT("spillere. Varm opp her - ingen skade. Esc > Tilbake til lobbyen for å trykke PLAY.")));
 	}
 	else
 	{
-		Hint = FNLoc(TEXT("Waiting for the countdown..."), TEXT("Venter på nedtellingen..."));
+		Hint = FNLoc(TEXT("The match starts when everyone presses PLAY (Esc > Back to lobby screen)."), TEXT("Kampen starter når alle har trykket PLAY (Esc > Tilbake til lobbyen)."));
 	}
 	LobbyHint->SetText(FText::FromString(Hint));
 }

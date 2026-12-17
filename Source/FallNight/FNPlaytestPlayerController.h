@@ -24,7 +24,9 @@ public:
 	float GetAverageFps() const { return AverageFps; }
 
 	void SetPlaytestPanelOpen(bool bIsOpen);
+	/** F8; also a console command (FNFeedback) for scripted tests. */
 	void TogglePlaytestPanel();
+	UFUNCTION(Exec) void FNFeedback() { TogglePlaytestPanel(); }
 
 	UFUNCTION(Server, Reliable)
 	void ServerSubmitPlaytestFeedback(const FString& Feedback, const FString& Meta);

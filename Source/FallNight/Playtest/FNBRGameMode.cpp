@@ -125,6 +125,7 @@ void AFNBRGameMode::StartPlay()
 		CountdownSeconds = 3.f;
 		FullLobbyCountdownSeconds = 3.f;
 		ResultsSeconds = 6.f;
+		bDeployFromSky = false;
 		UE_LOG(LogFNMatch, Display, TEXT("FNAutoTest: enabled"));
 	}
 #endif
@@ -175,14 +176,15 @@ void AFNBRGameMode::MatchTick()
 	switch (GS->Phase)
 	{
 	case EFNMatchPhase::WaitingForPlayers:
-		if (Players >= MinPlayersToStart)
+		// Lobby: the countdown starts once everyone pressed PLAY (the host can force it with START NOW / FNStart).
+		if (Players >= MinPlayersToStart && AllPlayersReady())
 		{
 			SetPhase(EFNMatchPhase::Countdown, Players >= MaxPlayersSafe() ? FullLobbyCountdownSeconds : CountdownSeconds);
 		}
 		break;
 	case EFNMatchPhase::Countdown:
 		// A host who pressed FNStart on purpose is not thrown back to the lobby for having too few players.
-		if (!bForceStarted && Players < MinPlayersToStart)
+		if (!bForceStarted && (Players < MinPlayersToStart || !AllPlayersReady()))
 		{
 			SetPhase(EFNMatchPhase::WaitingForPlayers, 0.f);
 		}
@@ -196,7 +198,8 @@ void AFNBRGameMode::MatchTick()
 		CheckWinCondition();
 		break;
 	case EFNMatchPhase::Ended:
-		if (GS->GetPhaseSecondsLeft() <= 0.f)
+		// Everyone chose PLAY AGAIN / RETURN TO LOBBY: no need to sit out the rest of the results timer.
+		if (GS->GetPhaseSecondsLeft() <= 0.f || (AllPlayersChose() && GS->GetPhaseSecondsLeft() <= ResultsSeconds - MinResultsSeconds))
 		{
 			ResetToLobby();
 		}
@@ -223,6 +226,8 @@ void AFNBRGameMode::PostLogin(APlayerController* NewPlayer)
 		}
 		PS->TeamId = NextTeamId++;
 		PS->ResetForMatch(false);
+		PS->bReady = false;
+		PS->PostMatchChoice = 0;
 	}
 	Super::PostLogin(NewPlayer);
 
@@ -370,6 +375,14 @@ void AFNBRGameMode::StartMatch()
 	}
 	bForceStarted = false;
 	SetPhase(EFNMatchPhase::InProgress, 0.f);
+	for (APlayerState* P : GS->PlayerArray)
+	{
+		if (AFNPlayerState* PS = Cast<AFNPlayerState>(P))
+		{
+			PS->bReady = false;
+			PS->PostMatchChoice = 0;
+		}
+	}
 	GS->MatchNumber++;
 	GS->WinnerName.Reset();
 	GS->KillFeed.Reset();
@@ -387,9 +400,19 @@ void AFNBRGameMode::StartMatch()
 	FRandomStream Stream(FMath::Rand());
 	TArray<FTransform> Spawns;
 	GatherSpawnTransforms(Controllers.Num(), Stream, Spawns);
+	const bool bDrop = bDeployFromSky && DeployHeight > 0.f;
 	for (int32 i = 0; i < Controllers.Num(); ++i)
 	{
+		if (bDrop && Spawns.IsValidIndex(i))
+		{
+			// Sky drop: everyone starts high above a spread-out spawn and glides to wherever they want to land.
+			Spawns[i].AddToTranslation(FVector(0.f, 0.f, DeployHeight));
+		}
 		RespawnForPhase(Controllers[i], Spawns.IsValidIndex(i) ? &Spawns[i] : nullptr, true);
+		if (AFNCharacter* Char = bDrop && Spawns.IsValidIndex(i) ? Cast<AFNCharacter>(Controllers[i]->GetPawn()) : nullptr)
+		{
+			Char->StartDeploy();
+		}
 	}
 	ParticipantsAtStart = Controllers.Num();
 
@@ -432,6 +455,16 @@ void AFNBRGameMode::ResetToLobby()
 	if (AFNGameState* GS = GetFNGameState())
 	{
 		GS->bZoneActive = false;
+		// PLAY AGAIN on the end screen = already ready in the new lobby; everyone else has to press PLAY.
+		for (APlayerState* P : GS->PlayerArray)
+		{
+			if (AFNPlayerState* PS = Cast<AFNPlayerState>(P))
+			{
+				PS->bReady = PS->PostMatchChoice == 1;
+				PS->PostMatchChoice = 0;
+				PS->ForceNetUpdate();
+			}
+		}
 	}
 	SetPhase(EFNMatchPhase::WaitingForPlayers, 0.f);
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -874,6 +907,7 @@ void AFNBRGameMode::StartZone()
 		? FMath::Clamp(float(ParticipantsAtStart - ZoneSmallLobbyPlayers) / float(ZoneFullLobbyPlayers - ZoneSmallLobbyPlayers), 0.f, 1.f) : 1.f;
 	InitialZoneRadius = FMath::Max(ZoneMinStartRadius, MapRadius * FMath::Lerp(ZoneSmallLobbyRadiusScale, 1.f, Alpha));
 	ZoneTimeScale = FMath::Lerp(ZoneSmallLobbyTimeScale, ZoneFullLobbyTimeScale, Alpha);
+	ZoneFormSecondsThisMatch = ZoneSmallLobbyFormSeconds > 0.f ? FMath::Lerp(ZoneSmallLobbyFormSeconds, ZoneFormSeconds, Alpha) : ZoneFormSeconds;
 	if (InitialZoneRadius < MapRadius)
 	{
 		const float Room = MapRadius - InitialZoneRadius;
@@ -884,9 +918,9 @@ void AFNBRGameMode::StartZone()
 	{
 		TotalSeconds += (P.WaitSeconds + P.ShrinkSeconds) * ZoneTimeScale;
 	}
-	TotalSeconds += ZoneFormSeconds;
+	TotalSeconds += ZoneFormSecondsThisMatch;
 	UE_LOG(LogFNMatch, Display, TEXT("Zone: %d players, map radius %.0f m, start radius %.0f m, time scale %.2f, storm forms after %.0f s, last circle after %.1f min"),
-		ParticipantsAtStart, MapRadius / 100.f, InitialZoneRadius / 100.f, ZoneTimeScale, ZoneFormSeconds, TotalSeconds / 60.f);
+		ParticipantsAtStart, MapRadius / 100.f, InitialZoneRadius / 100.f, ZoneTimeScale, ZoneFormSecondsThisMatch, TotalSeconds / 60.f);
 	GS->bZoneActive = true;
 	GS->ZoneNumPhases = ZonePhases.Num();
 	SetupZonePhase(0, Center, InitialZoneRadius);
@@ -912,7 +946,7 @@ void AFNBRGameMode::SetupZonePhase(int32 Index, const FVector& FromCenter, float
 	GS->ZoneEndCenter = FromCenter + Shift;
 	GS->ZoneEndRadius = NewRadius;
 	// Phase 1: the storm first "forms" (nothing shown, whole island safe), then the first safe zone appears.
-	GS->ZoneRevealTime = Index == 0 ? Now + ZoneFormSeconds : Now;
+	GS->ZoneRevealTime = Index == 0 ? Now + ZoneFormSecondsThisMatch : Now;
 	GS->ZoneShrinkStartTime = GS->ZoneRevealTime + P.WaitSeconds * ZoneTimeScale;
 	GS->ZoneShrinkEndTime = GS->ZoneShrinkStartTime + P.ShrinkSeconds * ZoneTimeScale;
 	GS->ZoneDamagePerSecond = P.DamagePerSecond;
@@ -931,6 +965,11 @@ void AFNBRGameMode::TickZone()
 		SetupZonePhase(GS->ZonePhaseIndex + 1, GS->ZoneEndCenter, GS->ZoneEndRadius);
 		UE_LOG(LogFNMatch, Display, TEXT("Zone phase %d: shown now, closes in %.0f s over %.0f s to r=%.0f m, %.0f dmg/s"), GS->ZonePhaseIndex + 1,
 			GS->GetSecondsUntilShrink(), GS->ZoneShrinkEndTime - GS->ZoneShrinkStartTime, GS->ZoneEndRadius / 100.f, GS->ZoneDamagePerSecond);
+		if (!GS->IsRespawnActive())
+		{
+			// Respawn window just closed: anyone still waiting is out now, not 20 s later with a refused respawn.
+			EliminateAllWaitingPlayers();
+		}
 	}
 	// Damage outside (called once per second). The zone ignores shields. Nobody is hurt before the first
 	// shrink starts, so players who spawned outside have time to run in.
@@ -1215,14 +1254,22 @@ void AFNBRGameMode::RespawnInMatch(TWeakObjectPtr<AController> Controller)
 		PS->RespawnAtServerTime = 0.f;
 		PS->ForceNetUpdate();
 	}
-	if (!C || !GS || !PS || GS->Phase != EFNMatchPhase::InProgress || !GS->IsRespawnActive() || C->GetPawn())
+	if (!C || !GS || !PS || GS->Phase != EFNMatchPhase::InProgress || C->GetPawn())
 	{
 		return;
 	}
 	FTransform Spawn;
-	if (!PickRespawnTransform(Spawn))
+	if (!GS->IsRespawnActive() || !PickRespawnTransform(Spawn))
 	{
+		// The respawn window closed while this player waited (or there is nowhere to put them). Before this fix
+		// they stayed "alive" without a body: the match could not end, and a bodyless player could even win.
+		EliminateWaitingPlayer(PS);
 		return;
+	}
+	const bool bDrop = bDeployFromSky && RespawnDeployHeight > 0.f;
+	if (bDrop)
+	{
+		Spawn.AddToTranslation(FVector(0.f, 0.f, RespawnDeployHeight));
 	}
 	if (AFNBRPlayerController* PC = Cast<AFNBRPlayerController>(C))
 	{
@@ -1236,8 +1283,139 @@ void AFNBRGameMode::RespawnInMatch(TWeakObjectPtr<AController> Controller)
 		{
 			Char->GiveWeapon(RespawnWeapon, 24);
 		}
+		if (bDrop)
+		{
+			Char->StartDeploy();
+		}
 	}
 	// Anyone who was watching this player keeps watching their killer; nothing else to do.
 	PS->ForceNetUpdate();
 	UE_LOG(LogFNMatch, Display, TEXT("%s respawned (death %d)"), *PS->GetPlayerName(), PS->Deaths);
+}
+
+void AFNBRGameMode::EliminateWaitingPlayer(AFNPlayerState* PS)
+{
+	AFNGameState* GS = GetFNGameState();
+	if (!PS || !GS || GS->Phase != EFNMatchPhase::InProgress || !PS->bAlive)
+	{
+		return;
+	}
+	if (const AController* C = Cast<AController>(PS->GetOwner()))
+	{
+		if (const AFNCharacter* Char = Cast<AFNCharacter>(C->GetPawn()); Char && !Char->IsDead())
+		{
+			return;   // has a living body: not waiting
+		}
+	}
+	UpdateAliveCount();
+	PS->Placement = FMath::Max(1, GS->AliveCount);
+	PS->bAlive = false;
+	PS->RespawnAtServerTime = 0.f;
+	PS->ForceNetUpdate();
+	UE_LOG(LogFNMatch, Display, TEXT("%s is out: respawn window closed (placement %d)"), *PS->GetPlayerName(), PS->Placement);
+	UpdateAliveCount();
+	CheckWinCondition();
+}
+
+void AFNBRGameMode::EliminateAllWaitingPlayers()
+{
+	AFNGameState* GS = GetFNGameState();
+	if (!GS)
+	{
+		return;
+	}
+	TArray<AFNPlayerState*> Waiting;
+	for (APlayerState* P : GS->PlayerArray)
+	{
+		AFNPlayerState* PS = Cast<AFNPlayerState>(P);
+		if (PS && PS->bAlive && PS->RespawnAtServerTime > 0.f)
+		{
+			Waiting.Add(PS);
+		}
+	}
+	for (AFNPlayerState* PS : Waiting)
+	{
+		EliminateWaitingPlayer(PS);
+	}
+}
+
+// ---------------------------------------------------------------- Lobby
+
+void AFNBRGameMode::SetPlayerReady(AFNPlayerState* PS, bool bReady)
+{
+	const EFNMatchPhase Phase = GetPhase();
+	if (!PS || (Phase != EFNMatchPhase::WaitingForPlayers && Phase != EFNMatchPhase::Countdown))
+	{
+		return;
+	}
+	PS->bReady = bReady;
+	PS->ForceNetUpdate();
+	UE_LOG(LogFNMatch, Display, TEXT("Lobby: %s %s"), *PS->GetPlayerName(), bReady ? TEXT("is ready") : TEXT("is not ready"));
+}
+
+void AFNBRGameMode::SetPostMatchChoice(AFNPlayerState* PS, uint8 Choice)
+{
+	const EFNMatchPhase Phase = GetPhase();
+	if (!PS || Choice > 2 || (Phase != EFNMatchPhase::Ended && Phase != EFNMatchPhase::InProgress))
+	{
+		return;
+	}
+	PS->PostMatchChoice = Choice;
+	PS->ForceNetUpdate();
+	UE_LOG(LogFNMatch, Display, TEXT("End screen: %s chose %s"), *PS->GetPlayerName(), Choice == 1 ? TEXT("play again") : TEXT("return to lobby"));
+}
+
+void AFNBRGameMode::SetPlayerSkin(AController* C, int32 SkinIndex)
+{
+	AFNPlayerState* PS = C ? C->GetPlayerState<AFNPlayerState>() : nullptr;
+	if (!PS || SkinIndex < 0 || SkinIndex >= AFNCharacter::NumSkinChoices)
+	{
+		return;
+	}
+	PS->PreferredSkin = SkinIndex;
+	PS->ForceNetUpdate();
+	if (AFNCharacter* Char = Cast<AFNCharacter>(C->GetPawn()))
+	{
+		Char->SetSkinServer(SkinIndex);
+	}
+}
+
+bool AFNBRGameMode::AllPlayersReady() const
+{
+	const AFNGameState* GS = GetFNGameState();
+	int32 Count = 0;
+	for (const APlayerState* P : GS ? GS->PlayerArray : TArray<TObjectPtr<APlayerState>>())
+	{
+		const AFNPlayerState* PS = Cast<AFNPlayerState>(P);
+		if (!PS || !IsValid(PS->GetOwner()))
+		{
+			continue;
+		}
+		if (!PS->bReady)
+		{
+			return false;
+		}
+		++Count;
+	}
+	return Count > 0;
+}
+
+bool AFNBRGameMode::AllPlayersChose() const
+{
+	const AFNGameState* GS = GetFNGameState();
+	int32 Count = 0;
+	for (const APlayerState* P : GS ? GS->PlayerArray : TArray<TObjectPtr<APlayerState>>())
+	{
+		const AFNPlayerState* PS = Cast<AFNPlayerState>(P);
+		if (!PS || !IsValid(PS->GetOwner()))
+		{
+			continue;
+		}
+		if (PS->PostMatchChoice == 0)
+		{
+			return false;
+		}
+		++Count;
+	}
+	return Count > 0;
 }

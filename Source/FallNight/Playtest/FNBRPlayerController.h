@@ -15,6 +15,7 @@ struct FFNDamageNumber
 
 class UFNMainMenuWidget;
 class UFNPauseMenuWidget;
+class UFNLobbyWidget;
 class UAudioComponent;
 class ACameraActor;
 
@@ -52,6 +53,12 @@ public:
 	UFUNCTION(Exec) void FNStart();
 	/** Host only: end the running match. */
 	UFUNCTION(Exec) void FNEnd();
+	/** Test: set this player's lobby ready flag (same as the PLAY/READY button). */
+	UFUNCTION(Exec) void FNReady(int32 bOn);
+	/** Test: post-match choice, 1 = play again, 2 = return to lobby (same as the end-screen buttons). */
+	UFUNCTION(Exec) void FNPostMatch(int32 Choice);
+	/** Test: run the main menu's quick play (find a match, else host one). */
+	UFUNCTION(Exec) void FNQuickPlay();
 	/** Host only: players needed before the countdown starts. */
 	UFUNCTION(Exec) void FNMinPlayers(int32 Count);
 	/** Host only: 1 = Gjenoppstand (respawn), 0 = classic BR. */
@@ -135,6 +142,23 @@ public:
 	void HostDirectMatch();
 	/** Leave the match (or stop hosting) and go back to the main menu. */
 	void LeaveMatch();
+
+	// ---- Lobby (Fortnite-style screen in the warm-up phase) and end-screen choices.
+	UFUNCTION(Server, Reliable) void ServerSetReady(bool bReady);
+	/** 1 = play again, 2 = return to lobby. */
+	UFUNCTION(Server, Reliable) void ServerSetPostMatchChoice(uint8 Choice);
+	UFUNCTION(Server, Reliable) void ServerSetSkin(int32 Index);
+	bool IsLobbyOpen() const { return LobbyWidget != nullptr; }
+	/** Close the lobby screen and run around in the warm-up area (Esc menu brings the screen back). */
+	void LobbyWarmUp();
+	/** Back to the lobby screen from the warm-up. */
+	void OpenLobbyScreen();
+	/** Next / previous skin (saved in the settings, sent to the server). */
+	void LobbyCycleSkin(int32 Dir);
+	/** Steam overlay invite. False (with a reason) when Steam or the session is not there. */
+	bool LobbyInviteFriends(FString& OutReason);
+	/** Is this the machine that hosts the match (can force the start)? */
+	bool IsMatchHost() const;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
@@ -170,6 +194,15 @@ protected:
 
 	UPROPERTY() TObjectPtr<UFNMainMenuWidget> MainMenu;
 	UPROPERTY() TObjectPtr<UFNPauseMenuWidget> PauseMenu;
+	UPROPERTY() TObjectPtr<UFNLobbyWidget> LobbyWidget;
+	UPROPERTY() TObjectPtr<ACameraActor> LobbyCamera;
+	/** The player chose WARM UP; reset when the lobby phase ends. */
+	bool bLobbyWarmup = false;
+	bool bSentSkinPreference = false;
+	bool ShouldShowLobby() const;
+	void SetLobbyOpen(bool bOpen);
+	void UpdateLobbyCamera(float DeltaTime, bool bSnap);
+	void ApplyLobbyInputMode();
 	UPROPERTY() TObjectPtr<ACameraActor> MenuCamera;
 	UPROPERTY() TObjectPtr<UAudioComponent> SeaLoop;
 	UPROPERTY() TObjectPtr<UAudioComponent> WindLoop;

@@ -39,6 +39,8 @@ public:
 	UPROPERTY(config) TMap<FName, FKey> KeyBinds;
 	/** Bumped when a default changes for players who already have a settings file (1: 144 FPS cap instead of unlimited). */
 	UPROPERTY(config) int32 SettingsRevision = 0;
+	/** Skin chosen in the lobby (-1 = random first time, then whatever was rolled is kept). */
+	UPROPERTY(config) int32 PreferredSkin = -1;
 
 	struct FAction { FName Id; const TCHAR* LabelEn; const TCHAR* LabelNo; FKey Default; };
 	/** The rebindable gameplay actions (WASD and jump are fixed). */

@@ -42,6 +42,8 @@ protected:
 	UFUNCTION() void OnDiscordClicked();
 	UFUNCTION() void OnFeedbackClicked();
 	UFUNCTION() void OnSpectateClicked();
+	UFUNCTION() void OnPlayAgainClicked();
+	UFUNCTION() void OnReturnLobbyClicked();
 
 	FSlateFontInfo Font(int32 Size, bool bBold = true, bool bDisplay = false) const;
 	UTextBlock* MakeText(const FString& Name, int32 Size, const FLinearColor& Color = FLinearColor::White, bool bBold = true, bool bDisplay = false);
@@ -152,6 +154,14 @@ protected:
 	UPROPERTY() TObjectPtr<UTextBlock> EndStats;
 	UPROPERTY() TObjectPtr<UTextBlock> EndTimer;
 	UPROPERTY() TObjectPtr<UButton> SpectateButton;
+	UPROPERTY() TObjectPtr<UButton> PlayAgainButton;
+	UPROPERTY() TObjectPtr<UButton> ReturnLobbyButton;
+	UPROPERTY() TObjectPtr<UTextBlock> PlayAgainLabel;
+	UPROPERTY() TObjectPtr<UTextBlock> ReturnLobbyLabel;
+	/** Scoreboard on the end screen: placement, kills and damage for everyone. */
+	UPROPERTY() TObjectPtr<UTextBlock> EndBoard;
+	/** Local echo of the end-screen choice until the server's value arrives. */
+	uint8 LocalPostMatchChoice = 0;
 
 	FName ShownReticleWeapon;
 	TArray<FName> ShownCardIds;

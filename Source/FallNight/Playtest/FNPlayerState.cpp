@@ -13,6 +13,9 @@ void AFNPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	DOREPLIFETIME(AFNPlayerState, KilledBy);
 	DOREPLIFETIME(AFNPlayerState, RespawnAtServerTime);
 	DOREPLIFETIME(AFNPlayerState, Deaths);
+	DOREPLIFETIME(AFNPlayerState, bReady);
+	DOREPLIFETIME(AFNPlayerState, PostMatchChoice);
+	DOREPLIFETIME(AFNPlayerState, PreferredSkin);
 }
 
 void AFNPlayerState::ResetForMatch(bool bInMatch)
@@ -33,5 +36,6 @@ void AFNPlayerState::CopyProperties(APlayerState* PlayerState)
 	if (AFNPlayerState* Other = Cast<AFNPlayerState>(PlayerState))
 	{
 		Other->TeamId = TeamId;
+		Other->PreferredSkin = PreferredSkin;
 	}
 }
