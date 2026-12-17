@@ -147,7 +147,7 @@ def window_list(L, fz, every=4.5, start=2.2, w=1.8):
     return out
 
 
-def hall(m, X0, X1, Y0, Y1, FL, col="CONC", roof="DK", doors=(), stairs=True, parapet_gaps=(), columns=True, trim="DK"):
+def hall(m, X0, X1, Y0, Y1, FL, col="CONC", roof="DK", doors=(), stairs=True, parapet_gaps=(), columns=True, trim="DK", stair_col="ST", riser_col=None):
     """Multi-storey hall. FL = floor tops, last = roof. doors: (side, offset, width, floor_index, height).
     Interior switchback stairs run along the south wall (x = X0) in two lanes."""
     T = .3
@@ -172,9 +172,9 @@ def hall(m, X0, X1, Y0, Y1, FL, col="CONC", roof="DK", doors=(), stairs=True, pa
             r = FL[k + 1] - FL[k]; run = round(r / .2) * .3
             lane = lanes[k % 2]
             if k % 2 == 0:
-                m.stairs((lane, Y0 + 1.5, FL[k]), (0, 1), r, 1.3, "ST")
+                m.stairs((lane, Y0 + 1.5, FL[k]), (0, 1), r, 1.3, stair_col, riser_col=riser_col, rail_away=(X0, Y0 + 3) if riser_col else None, rail_col="WHITE")
             else:
-                m.stairs((lane, Y0 + 1.5 + run, FL[k]), (0, -1), r, 1.3, "ST")
+                m.stairs((lane, Y0 + 1.5 + run, FL[k]), (0, -1), r, 1.3, stair_col, riser_col=riser_col, rail_away=(X0, Y0 + 3) if riser_col else None, rail_col="WHITE")
             holes_per[k + 1] = (lane - .7, lane + .7, Y0 + 1.5, Y0 + 1.5 + run)
     m.slab(X0, X1, Y0, Y1, FL[0] - .3, FL[0], "CONC")
     for k in range(1, len(FL)):

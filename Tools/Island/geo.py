@@ -98,9 +98,11 @@ class Mesh:
             p = p0 + (p1 - p0) * i / k
             self.box(np.array((p[0] - .05, p[1] - .05, z)), np.array((p[0] + .05, p[1] + .05, z + h)), col)
 
-    def stairs(self, start, direction, rise, width, col="ST", step_rise=.2, tread=.3, stringer=True):
+    def stairs(self, start, direction, rise, width, col="ST", step_rise=.2, tread=.3, stringer=True,
+               riser_col=None, rail_away=None, rail_col="DK"):
         """Straight flight from start (x, y, z) going along unit direction (dx, dy) and up by rise.
-        Each step is a solid block to the ground of the flight (good collision)."""
+        Each step is a 20 cm tread (good collision). riser_col adds closed risers under each tread nose;
+        rail_away=(x, y) puts a handrail with posts on the side away from that point (e.g. the wall)."""
         sx, sy, sz = start; dx, dy = direction
         n = max(1, int(round(abs(rise) / step_rise))); r = rise / n
         nx, ny = -dy, dx   # side vector
@@ -109,12 +111,26 @@ class Mesh:
             z = sz + r * (i + 1)
             c0 = (sx + dx * a, sy + dy * a); c1 = (sx + dx * b, sy + dy * b)
             cx, cy = (c0[0] + c1[0]) / 2, (c0[1] + c1[1]) / 2
-            self.obox((cx, cy, z - .1), (dx, dy, 0), (nx, ny, 0), (0, 0, 1), tread / 2, width / 2, .1, col)
+            # Tread with a 3 cm nosing over the riser below.
+            self.obox((cx - dx * .015, cy - dy * .015, z - .1), (dx, dy, 0), (nx, ny, 0), (0, 0, 1), tread / 2 + .015, width / 2, .1, col)
+            if riser_col:
+                fx, fy = sx + dx * (a + .02), sy + dy * (a + .02)
+                self.obox((fx, fy, z - .2 - r / 2), (dx, dy, 0), (nx, ny, 0), (0, 0, 1), .02, width / 2 - .02, r / 2, riser_col)
         if stringer:
             L = n * tread
             for s in (-1, 1):
                 ox, oy = nx * (width / 2 + .05) * s, ny * (width / 2 + .05) * s
-                self.beam((sx + ox, sy + oy, sz + .05), (sx + dx * L + ox, sy + dy * L + oy, sz + rise - .05), .1, .3, "DK")
+                self.beam((sx + ox, sy + oy, sz + .05), (sx + dx * L + ox, sy + dy * L + oy, sz + rise - .05), .1, .3, "DK" if riser_col is None else riser_col)
+        if rail_away is not None:
+            L = n * tread
+            best = max((-1, 1), key=lambda s: (sx + nx * s - rail_away[0]) ** 2 + (sy + ny * s - rail_away[1]) ** 2)
+            ox, oy = nx * (width / 2 + .05) * best, ny * (width / 2 + .05) * best
+            p0 = (sx + ox, sy + oy, sz + .95); p1 = (sx + dx * L + ox, sy + dy * L + oy, sz + rise + .95)
+            self.beam(p0, p1, .06, .06, rail_col)
+            for k in range(0, n + 1, 3):
+                px, py = sx + dx * k * tread + ox, sy + dy * k * tread + oy
+                zb = sz + r * k
+                self.box(np.array((px - .03, py - .03, zb)), np.array((px + .03, py + .03, zb + .95)), rail_col)
         return (sx + dx * n * tread, sy + dy * n * tread, sz + rise)
 
     def wall(self, p0, p1, z0, z1, t, col, holes=(), trim=None):

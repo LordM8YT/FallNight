@@ -199,6 +199,9 @@ public:
 	void AuditTick();
 	/** Review screenshots of the map (Saved/MapShots): every POI from three sides at eye height and from above. */
 	UFUNCTION(Exec) void FNMapShots();
+	/** Test: free camera inside the Nth generated house, looking at the stairs (screenshot with FNShot). */
+	UFUNCTION(Exec) void FNHouseCam(int32 Nth = 0, int32 Floor = 0);
+	UFUNCTION(Exec) void FNShot(const FString& Name);
 	TArray<FFlyStop> MapStops;
 	int32 MapStep = 0;
 	FTimerHandle MapTimer;

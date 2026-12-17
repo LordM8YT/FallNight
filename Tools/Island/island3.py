@@ -132,7 +132,8 @@ def building(name, W, D, floors, col, roof, industrial=False):
         doors = [("N", W / 2 - 2.5, 5.0, 0, 4.5), ("E", 2.0, 1.8, 0, 2.6), ("W", D - 3.8, 1.8, 0, 2.6)]
     mid = [("N", W / 2 - 1.2, 2.4), ("S", W / 2 - 1.2, 2.4), ("W", D / 2 - 1.2, 2.4), ("E", D / 2 - 1.2, 2.4)]
     wood = not industrial
-    hall(m, X0, X1, Y0, Y1, FL, col, roof, doors, stairs=True, parapet_gaps=mid, columns=False, trim="WHITE" if wood else "DK")
+    hall(m, X0, X1, Y0, Y1, FL, col, roof, doors, stairs=True, parapet_gaps=mid, columns=False, trim="WHITE" if wood else "DK",
+         stair_col="WOOD" if wood else "ST", riser_col="WHITE" if wood else None)
     # Cornice / eave board as a ring round the outside of the walls (open in the middle, so the last flight reaches the top).
     zc0, zc1 = FL[-1] - .4, FL[-1] - .2
     rc = "WHITE" if wood else "DK"

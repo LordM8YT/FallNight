@@ -1786,6 +1786,26 @@ void AFNBRPlayerController::FNMapShots()
 		const FVector Air = Center + FVector(-P->Radius * 0.9f, -P->Radius * 0.4f, P->Radius * 0.7f);
 		MapStops.Add({ Air, (Center - Air).Rotation(), FString::Printf(TEXT("%s_air"), P->ShortEn).Replace(TEXT(" "), TEXT("_")) });
 	}
+	// Inside three different houses, looking at the stairs (ground floor and the top floor).
+	{
+		int32 i = 0;
+		for (TActorIterator<AStaticMeshActor> It(GetWorld()); It && i < 60; ++It)
+		{
+			const FFNBuildingVariant* V = FNBuildings::Find(*It);
+			if (!V || (i++ % 20) != 0)
+			{
+				continue;
+			}
+			const float X0 = -V->W / 2.f, Y0 = -V->D / 2.f;
+			for (int32 Fl : { 0, V->Floors - 1 })
+			{
+				const float Z = Fl * V->FH;
+				const FVector Eye = FNBuildings::ToWorld(*It, X0 + 4.6f, Y0 + 0.9f, Z + 1.7f);
+				const FVector At = FNBuildings::ToWorld(*It, X0 + 1.8f, Y0 + 3.6f, Z + 1.6f);
+				MapStops.Add({ Eye, (At - Eye).Rotation(), FString::Printf(TEXT("house%d_floor%d"), i, Fl) });
+			}
+		}
+	}
 	MapStops.Add({ FVector(-52000.f, 0.f, 16000.f), FRotator(-18.f, 0.f, 0.f), TEXT("island_south") });
 	MapStops.Add({ FVector(0.f, 52000.f, 16000.f), FRotator(-18.f, -90.f, 0.f), TEXT("island_east") });
 	if (!FlyCamera)
@@ -1875,4 +1895,35 @@ void AFNBRPlayerController::FNLook(float Sky, float Fog, float Sun, float Exposu
 		UE_LOG(LogTemp, Display, TEXT("FNLook: pp exposure %.2f gi %d unbound %d"), PP.AutoExposureBias, (int32)PP.DynamicGlobalIlluminationMethod, It->bUnbound ? 1 : 0);
 	}
 #endif
+}
+
+void AFNBRPlayerController::FNHouseCam(int32 Nth, int32 Floor)
+{
+#if !UE_BUILD_SHIPPING
+	int32 i = 0;
+	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+	{
+		const FFNBuildingVariant* V = FNBuildings::Find(*It);
+		if (!V || i++ != Nth)
+		{
+			continue;
+		}
+		const float X0 = -V->W / 2.f, Y0 = -V->D / 2.f;
+		const float Z = Floor * V->FH;
+		const FVector Eye = FNBuildings::ToWorld(*It, X0 + 4.6f, Y0 + 0.9f, Z + 1.7f);
+		const FVector At = FNBuildings::ToWorld(*It, X0 + 1.8f, Y0 + 3.6f, Z + 1.6f);
+		if (!FlyCamera) { FlyCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity); }
+		FlyCamera->SetActorLocationAndRotation(Eye, (At - Eye).Rotation());
+		SetViewTarget(FlyCamera);
+		UE_LOG(LogTemp, Display, TEXT("FNHouseCam: %s floor %d"), *It->GetName(), Floor);
+		return;
+	}
+#endif
+}
+
+void AFNBRPlayerController::FNShot(const FString& Name)
+{
+	const FString Path = FPaths::ProjectSavedDir() / TEXT("MapShots") / (Name + TEXT(".png"));
+	FScreenshotRequest::RequestScreenshot(Path, false, false);
+	UE_LOG(LogTemp, Display, TEXT("FNShot: %s"), *Path);
 }
