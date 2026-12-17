@@ -655,7 +655,12 @@ void UFNHudWidget::UpdatePlayer()
 		RS->SetSize(FVector2D(Size, Size));
 	}
 
-	if (const AFNRadioTransmitter* Radio = Char->GetFocusedRadio())
+	const AFNBRPlayerController* RadioPC = Cast<AFNBRPlayerController>(GetOwningPlayer());
+	if (RadioPC && RadioPC->IsRadioPanelOpen())
+	{
+		PromptPanel->SetVisibility(ESlateVisibility::Collapsed);   // the panel is the prompt now
+	}
+	else if (const AFNRadioTransmitter* Radio = Char->GetFocusedRadio())
 	{
 		PromptText->SetText(FText::FromString(FString::Printf(TEXT("[%s]  %s  ·  %s"), *HintKey(TEXT("Interact"), TEXT("E")),
 			*FNLoc(TEXT("USE RADIO"), TEXT("BRUK RADIO")), *Radio->GetDisplayName())));
@@ -1513,8 +1518,8 @@ void UFNHudWidget::UpdateStingers()
 
 void UFNHudWidget::PaintRadio(const FGeometry& G, FSlateWindowElementList& Out, int32 Layer) const
 {
-	// The latest radio transmission, top left: a coastal radio "teleprinter" strip. Same look for every message,
-	// genuine or not; it never names a sender.
+	// The latest radio transmission, top left: a coastal radio teleprinter strip. Same look for every message,
+	// genuine or not; it never names a sender. Sizes itself to the message (wraps at MaxW).
 	const UWorld* World = GetWorld();
 	const AFNGameState* GS = World ? World->GetGameState<AFNGameState>() : nullptr;
 	if (!GS || GS->RadioLog.Num() == 0 || bEndOpen)
@@ -1523,44 +1528,89 @@ void UFNHudWidget::PaintRadio(const FGeometry& G, FSlateWindowElementList& Out, 
 	}
 	const FFNRadioEntry& E = GS->RadioLog.Last();
 	const float Age = World->GetTimeSeconds() - E.LocalTime;
-	constexpr float Hold = 10.f;
+	constexpr float Hold = 11.f;
 	if (Age < 0.f || Age > Hold)
 	{
 		return;
 	}
-	const float Fade = FMath::Clamp((Hold - Age) / 1.2f, 0.f, 1.f) * FMath::Clamp(Age / 0.15f, 0.f, 1.f);
-	const FString Full = FNRadio::FormatMessage(E.MessageId, E.PlaceId);
-	// Typed out like a teleprinter over the first second, with a crackle of noise at the cursor.
-	const int32 Shown = FMath::Clamp(FMath::FloorToInt(Age / 1.1f * Full.Len()), 0, Full.Len());
-	FString Line = Full.Left(Shown);
-	if (Shown < Full.Len())
-	{
-		static const TCHAR Noise[] = TEXT("#%&/|=+-");
-		Line.AppendChar(Noise[FMath::RandRange(0, UE_ARRAY_COUNT(Noise) - 2)]);
-	}
-	const float GameSeconds = GS->GetServerWorldTimeSeconds();
-	const int32 Stamp = FMath::Max(0, FMath::FloorToInt(GameSeconds));
-	const FString Header = FString::Printf(TEXT("%s   %02d:%02d"), *FNLoc(TEXT("COASTAL RADIO · CH 16"), TEXT("KYSTRADIO · KANAL 16")), (Stamp / 60) % 100, Stamp % 60);
-
-	const FVector2D P0(24.f, 24.f);
-	const float W = 470.f;
+	const float Fade = FMath::Clamp((Hold - Age) / 1.2f, 0.f, 1.f) * FMath::Clamp(Age / 0.12f, 0.f, 1.f);
+	auto A = [Fade](const FLinearColor& C, float Mul = 1.f) { return FLinearColor(C.R, C.G, C.B, C.A * Fade * Mul); };
+	const FString Full = FNRadio::FormatMessage(E.MessageId, E.PlaceId).ToUpper();
 	const FSlateFontInfo HF = Font(11, true);
-	const FSlateFontInfo MF = Font(16, true);
-	const FLinearColor Green(0.42f, 1.f, 0.5f, Fade);
-	Box(G, Out, Layer + 6, WhiteBrush, P0, FVector2D(W, 62.f), FLinearColor(PanelStrong.R, PanelStrong.G, PanelStrong.B, PanelStrong.A * Fade));
-	Box(G, Out, Layer + 7, WhiteBrush, P0, FVector2D(4.f, 62.f), FLinearColor(Accent.R, Accent.G, Accent.B, Fade));
-	// Signal bars: blink while the text is coming in.
+	const FSlateFontInfo MF = Font(17, true);   // Noto: the display face is hard to read in a full sentence
+	const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+
+	// Word wrap the full text once (stable layout while it types out).
+	constexpr float MaxW = 560.f;
+	TArray<FString> Lines;
+	{
+		TArray<FString> Words;
+		Full.ParseIntoArrayWS(Words);
+		FString Cur;
+		for (const FString& W : Words)
+		{
+			const FString Try = Cur.IsEmpty() ? W : Cur + TEXT(" ") + W;
+			if (!Cur.IsEmpty() && Measure->Measure(Try, MF).X > MaxW)
+			{
+				Lines.Add(Cur);
+				Cur = W;
+			}
+			else
+			{
+				Cur = Try;
+			}
+		}
+		if (!Cur.IsEmpty()) { Lines.Add(Cur); }
+	}
+	float TextW = 0.f;
+	for (const FString& L : Lines) { TextW = FMath::Max(TextW, float(Measure->Measure(L, MF).X)); }
+	const float LineH = float(Measure->Measure(TEXT("Hg"), MF).Y);
+
+	const int32 Stamp = FMath::Max(0, FMath::FloorToInt(GS->GetServerWorldTimeSeconds()));
+	const FString Header = FString::Printf(TEXT("%s   %02d:%02d"), *FNLoc(TEXT("COASTAL RADIO · CH 16 · INCOMING"), TEXT("KYSTRADIO · KANAL 16 · INNKOMMENDE")), (Stamp / 60) % 100, Stamp % 60);
+	const float HeaderW = float(Measure->Measure(Header, HF).X) + 60.f;
+	const float W = FMath::Max(TextW, HeaderW) + 32.f;
+	const float H = 34.f + LineH * Lines.Num() + 10.f;
+	const FVector2D P0(24.f, 24.f);
+
+	const FLinearColor Phosphor(0.45f, 1.f, 0.55f, 1.f);
+	Box(G, Out, Layer + 6, WhiteBrush, P0, FVector2D(W, H), A(PanelStrong));
+	Box(G, Out, Layer + 7, WhiteBrush, P0, FVector2D(4.f, H), A(Accent));
+	// Faint scanlines over the text area.
+	for (float y = 30.f; y < H - 4.f; y += 3.f)
+	{
+		Box(G, Out, Layer + 7, WhiteBrush, P0 + FVector2D(4.f, y), FVector2D(W - 4.f, 1.f), A(FLinearColor(0.f, 0.f, 0.f, 0.18f)));
+	}
+	// Signal bars: flicker while the text is coming in.
+	const float TypeTime = 0.9f + Full.Len() * 0.012f;
 	for (int32 b = 0; b < 4; ++b)
 	{
-		const bool bOn = Age > 1.1f || FMath::Frac(Age * 6.f + b * 0.25f) < 0.6f;
+		const bool bOn = Age > TypeTime || FMath::Frac(Age * 6.f + b * 0.27f) < 0.6f;
 		const float BH = 4.f + b * 3.f;
-		Box(G, Out, Layer + 7, WhiteBrush, P0 + FVector2D(W - 46.f + b * 8.f, 20.f - BH), FVector2D(5.f, BH), bOn ? Green : FLinearColor(1, 1, 1, .15f * Fade));
+		Box(G, Out, Layer + 7, WhiteBrush, P0 + FVector2D(W - 46.f + b * 8.f, 20.f - BH), FVector2D(5.f, BH), bOn ? A(Phosphor) : A(FLinearColor(1, 1, 1, .15f)));
 	}
-	FSlateDrawElement::MakeText(Out, Layer + 8, G.ToPaintGeometry(FVector2f(W - 60.f, 16.f), FSlateLayoutTransform(FVector2f(P0 + FVector2D(14.f, 7.f)))), Header, HF, ESlateDrawEffect::None, FLinearColor(Accent.R, Accent.G, Accent.B, Fade));
-	FSlateDrawElement::MakeText(Out, Layer + 8, G.ToPaintGeometry(FVector2f(W - 20.f, 26.f), FSlateLayoutTransform(FVector2f(P0 + FVector2D(14.f, 28.f)))), Line, MF, ESlateDrawEffect::None, FLinearColor(Bone.R, Bone.G, Bone.B, Fade));
-	if (E.TraceRadius > 0.f && Age > 1.2f)
+	FSlateDrawElement::MakeText(Out, Layer + 8, G.ToPaintGeometry(FVector2f(W, 16.f), FSlateLayoutTransform(FVector2f(P0 + FVector2D(14.f, 8.f)))), Header, HF, ESlateDrawEffect::None, A(Accent));
+
+	// Teleprinter: characters appear over TypeTime, with a noise glyph at the cursor.
+	int32 Budget = FMath::Clamp(FMath::FloorToInt(Age / TypeTime * Full.Len()), 0, Full.Len());
+	static const TCHAR Noise[] = TEXT("#%&/|=+-");
+	for (int32 i = 0; i < Lines.Num(); ++i)
 	{
-		const FString Hint = FNLoc(TEXT("[M] signal origin on map"), TEXT("[M] peiling på kartet"));
-		FSlateDrawElement::MakeText(Out, Layer + 8, G.ToPaintGeometry(FVector2f(W, 14.f), FSlateLayoutTransform(FVector2f(P0 + FVector2D(14.f, 66.f)))), Hint, HF, ESlateDrawEffect::None, FLinearColor(Muted.R, Muted.G, Muted.B, .8f * Fade));
+		const int32 Take = FMath::Min(Budget, Lines[i].Len());
+		Budget -= Take + 1;
+		FString Shown = Lines[i].Left(Take);
+		if (Take < Lines[i].Len() && Take >= 0 && Budget < 0)
+		{
+			Shown.AppendChar(Noise[FMath::RandRange(0, UE_ARRAY_COUNT(Noise) - 2)]);
+		}
+		const FVector2D At = P0 + FVector2D(16.f, 30.f + i * LineH);
+		FSlateDrawElement::MakeText(Out, Layer + 8, G.ToPaintGeometry(FVector2f(W, LineH), FSlateLayoutTransform(FVector2f(At + FVector2D(1, 1)))), Shown, MF, ESlateDrawEffect::None, A(FLinearColor(0, 0, 0, .6f)));
+		FSlateDrawElement::MakeText(Out, Layer + 9, G.ToPaintGeometry(FVector2f(W, LineH), FSlateLayoutTransform(FVector2f(At))), Shown, MF, ESlateDrawEffect::None, A(Phosphor));
+		if (Budget < 0) { break; }
+	}
+	if (E.TraceRadius > 0.f && Age > TypeTime + 0.2f)
+	{
+		const FString Hint = FString::Printf(TEXT("[%s] %s"), *HintKey(TEXT("Map"), TEXT("M")), *FNLoc(TEXT("signal origin on the map"), TEXT("peiling på kartet")));
+		FSlateDrawElement::MakeText(Out, Layer + 8, G.ToPaintGeometry(FVector2f(W, 14.f), FSlateLayoutTransform(FVector2f(P0 + FVector2D(14.f, H + 4.f)))), Hint, HF, ESlateDrawEffect::None, A(Muted, .85f));
 	}
 }

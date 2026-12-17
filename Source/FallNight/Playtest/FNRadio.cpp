@@ -82,7 +82,7 @@ namespace FNRadio
 	FString TemplateLabel(int32 MessageId)
 	{
 		const FMessageDef* M = GetMessage(MessageId);
-		return M ? FNLoc(M->En, M->No).Replace(TEXT("{0}"), TEXT("...")) : FString();
+		return M ? FNLoc(M->En, M->No).Replace(TEXT("{0}."), TEXT("…")).Replace(TEXT("{0}"), TEXT("…")) : FString();
 	}
 
 	FString PlaceLabel(int32 PlaceId)
@@ -147,33 +147,51 @@ namespace FNRadio
 		return World ? World->GetGameState<AFNGameState>() : nullptr;
 	}
 
-	/** Flat, free ground near a point at about the given height (cm). False = nothing found. */
+	/** Flat, free ground for a transmitter near a point at about the given height (cm): room for the plinth, flat under
+	 *  all four corners, and a free standing spot in front of the radio face (which looks towards the island centre). */
 	static bool FindGroundSpot(UWorld* World, const FVector2D& Center, float PadZ, float MaxRadius, FRandomStream& Stream, FVector& Out)
 	{
 		FCollisionQueryParams Q(SCENE_QUERY_STAT(FNRadioPlace), false);
-		FCollisionObjectQueryParams Statics(ECC_WorldStatic);
-		const FCollisionShape Box = FCollisionShape::MakeBox(FVector(55.f, 55.f, 80.f));
+		const FCollisionObjectQueryParams Statics(ECC_WorldStatic);
+		auto Ground = [&](const FVector2D& P, FHitResult& Hit)
+		{
+			const FVector Top(P.X, P.Y, PadZ + 4000.f);
+			return World->LineTraceSingleByObjectType(Hit, Top, Top - FVector(0.f, 0.f, 8000.f), Statics, Q);
+		};
 		for (int32 Pass = 0; Pass < 2; ++Pass)
 		{
 			const float ZTolerance = Pass == 0 ? 300.f : 1500.f;
-			for (float R = 0.f; R <= MaxRadius; R += 200.f)
+			for (float R = 0.f; R <= MaxRadius; R += 150.f)
 			{
-				const int32 Steps = R <= 0.f ? 1 : 10;
+				const int32 Steps = R <= 0.f ? 1 : FMath::Max(8, FMath::RoundToInt(2.f * PI * R / 150.f));
 				const float Start = Stream.FRandRange(0.f, 2.f * PI);
 				for (int32 k = 0; k < Steps; ++k)
 				{
 					const float A = Start + 2.f * PI * k / Steps;
-					const FVector Top(Center.X + FMath::Cos(A) * R, Center.Y + FMath::Sin(A) * R, PadZ + 4000.f);
+					const FVector2D P(Center.X + FMath::Cos(A) * R, Center.Y + FMath::Sin(A) * R);
 					FHitResult Hit;
-					if (!World->LineTraceSingleByObjectType(Hit, Top, Top - FVector(0.f, 0.f, 8000.f), Statics, Q))
-					{
-						continue;
-					}
-					if (Hit.ImpactNormal.Z < 0.85f || FMath::Abs(Hit.ImpactPoint.Z - PadZ) > ZTolerance || Hit.ImpactPoint.Z < 50.f)
+					if (!Ground(P, Hit) || Hit.ImpactNormal.Z < 0.9f || FMath::Abs(Hit.ImpactPoint.Z - PadZ) > ZTolerance || Hit.ImpactPoint.Z < 50.f)
 					{
 						continue;   // a roof, a slope, or the sea
 					}
-					if (World->OverlapAnyTestByObjectType(Hit.ImpactPoint + FVector(0.f, 0.f, 95.f), FQuat::Identity, Statics, Box, Q))
+					const FVector2D Fwd = (-P).GetSafeNormal();
+					const FVector2D Side(-Fwd.Y, Fwd.X);
+					bool bFlat = true;
+					for (const FVector2D& C : { P + Fwd * 70.f + Side * 80.f, P + Fwd * 70.f - Side * 80.f, P - Fwd * 70.f + Side * 80.f, P - Fwd * 70.f - Side * 80.f, P + Fwd * 170.f })
+					{
+						FHitResult H;
+						bFlat &= Ground(C, H) && FMath::Abs(H.ImpactPoint.Z - Hit.ImpactPoint.Z) < 35.f;
+					}
+					if (!bFlat)
+					{
+						continue;
+					}
+					const FQuat Rot = FRotator(0.f, FMath::RadiansToDegrees(FMath::Atan2(Fwd.Y, Fwd.X)), 0.f).Quaternion();
+					// The cabinet with its hood and antenna, then the spot where a player stands to use it.
+					if (World->OverlapAnyTestByObjectType(Hit.ImpactPoint + FVector(0.f, 0.f, 130.f), Rot, Statics, FCollisionShape::MakeBox(FVector(75.f, 90.f, 110.f)), Q)
+						|| World->OverlapAnyTestByObjectType(Hit.ImpactPoint + FVector(Fwd.X, Fwd.Y, 0.f) * 160.f + FVector(0.f, 0.f, 110.f), Rot, Statics, FCollisionShape::MakeBox(FVector(60.f, 80.f, 95.f)), Q)
+						// ... and room behind that player for the third-person camera.
+						|| World->OverlapAnyTestByObjectType(Hit.ImpactPoint + FVector(Fwd.X, Fwd.Y, 0.f) * 380.f + FVector(0.f, 0.f, 170.f), Rot, Statics, FCollisionShape::MakeBox(FVector(120.f, 70.f, 60.f)), Q))
 					{
 						continue;   // a wall, a crate or a vehicle in the way
 					}
@@ -202,7 +220,7 @@ namespace FNRadio
 			const FVector2D C = A.Loc * 100.f;
 			const float PadZ = A.PadZ * 100.f;
 			FVector Spot;
-			if (!FindGroundSpot(World, C, PadZ, 1200.f, Stream, Spot))
+			if (!FindGroundSpot(World, C, PadZ, 1800.f, Stream, Spot))
 			{
 				Spot = FVector(C.X, C.Y, PadZ);
 				UE_LOG(LogFNRadio, Warning, TEXT("Radio: no free ground found near %s; placed at the anchor."), A.Id);

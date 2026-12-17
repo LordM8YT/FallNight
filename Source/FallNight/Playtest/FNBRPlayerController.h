@@ -183,6 +183,13 @@ public:
 	UFUNCTION(Exec) void FNDebugGoRadio(int32 Index = 0);
 	/** Test: write the radio log and the transmitters' state to the log. */
 	UFUNCTION(Exec) void FNRadioDump();
+	/** Test (host, one player): start a match, visit every transmitter, open the panel, transmit, open the map,
+	 *  and save screenshots with the UI to Saved/RadioShots. Run with -FNAutoTest -ExecCmds="FNRadioShots". */
+	UFUNCTION(Exec) void FNRadioShots();
+	int32 RadioShotStep = -1;
+	FTimerHandle RadioShotTimer;
+	void RadioShotTick();
+	void RadioShot(const FString& Name);
 	UFUNCTION(Server, Reliable) void ServerDebugGoRadio(int32 Index);
 
 protected:

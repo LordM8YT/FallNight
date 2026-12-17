@@ -4,21 +4,31 @@
 #include "FNAudio.h"
 #include "FNGameState.h"
 #include "FNHudWidget.h"
+#include "Components/AudioComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Net/UnrealNetwork.h"
+#include "Sound/SoundBase.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
 {
-	const FLinearColor LampReady(0.1f, 1.f, 0.25f);
-	const FLinearColor LampBusy(1.f, 0.08f, 0.03f);
-	const FLinearColor LampIdle(1.f, 0.45f, 0.08f);
-	const FLinearColor LampSend(1.f, 0.95f, 0.8f);
+	const FLinearColor StatusReady(0.15f, 1.f, 0.3f);
+	const FLinearColor StatusBusy(1.f, 0.45f, 0.05f);
+	const FLinearColor StatusSend(1.f, 0.95f, 0.85f);
+	const FLinearColor BeaconRed(1.f, 0.05f, 0.02f);
+
+	// SM_FN_Radio_Kystradio (Saved/Radio/model/radio.py), in cm: radio face, dial window, label plate, antenna tip.
+	const FVector FacePoint(40.f, 0.f, 110.f);
+	const FVector DialPoint(42.f, -9.f, 117.f);
+	const FVector LabelPoint(35.6f, 0.f, 144.f);
+	const FVector AntennaTip(-12.f, -30.f, 577.f);
 }
 
 AFNRadioTransmitter::AFNRadioTransmitter()
@@ -26,58 +36,74 @@ AFNRadioTransmitter::AFNRadioTransmitter()
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.TickInterval = 0.05f;
 	bReplicates = true;
-	bAlwaysRelevant = true;   // few actors, and the map needs their state everywhere
+	bAlwaysRelevant = true;   // five actors, and the map and the panel need their state everywhere
 	SetReplicatingMovement(false);
 	SetNetUpdateFrequency(2.f);
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	RootComponent = Root;
 
-	// v1 look: a weathered electrical cabinet (Synty) with a whip antenna and a status lamp on top.
-	// Referenced here so the cook picks the meshes up.
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CabinetMesh(TEXT("/Game/Pakker/Polygon_BattleRoyale/Meshes/Props/SM_Prop_Transformer_01.SM_Prop_Transformer_01"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	// Referenced here so the cook picks the assets up.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> RadioMesh(TEXT("/Game/FallNight/Radio/SM_FN_Radio_Kystradio.SM_FN_Radio_Kystradio"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> FallbackMesh(TEXT("/Game/Pakker/Polygon_BattleRoyale/Meshes/Props/SM_Prop_Transformer_01.SM_Prop_Transformer_01"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ShapeMat(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> HumSound(TEXT("/Game/FallNight/Audio/Radio/A_FN_Radio_Static_Loop.A_FN_Radio_Static_Loop"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> InSound(TEXT("/Game/FallNight/Audio/Radio/A_FN_Radio_Incoming.A_FN_Radio_Incoming"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> TxSound(TEXT("/Game/FallNight/Audio/Radio/A_FN_Radio_Transmit.A_FN_Radio_Transmit"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> OpenSound(TEXT("/Game/FallNight/Audio/Radio/A_FN_Radio_Open.A_FN_Radio_Open"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> CloseSound(TEXT("/Game/FallNight/Audio/Radio/A_FN_Radio_Close.A_FN_Radio_Close"));
 
-	Cabinet = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Cabinet"));
-	Cabinet->SetupAttachment(Root);
-	Cabinet->SetStaticMesh(CabinetMesh.Object);
-	Cabinet->SetCollisionProfileName(TEXT("BlockAll"));
+	bCustomMesh = RadioMesh.Object != nullptr;
+	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
+	Body->SetupAttachment(Root);
+	Body->SetStaticMesh(bCustomMesh ? RadioMesh.Object : FallbackMesh.Object);
+	Body->SetCollisionProfileName(TEXT("BlockAll"));
 
-	float Top = 150.f;
-	if (CabinetMesh.Object)
-	{
-		const FBox B = CabinetMesh.Object->GetBoundingBox();
-		Top = B.Max.Z;
-	}
+	BeaconMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BeaconMesh"));
+	BeaconMesh->SetupAttachment(Root);
+	BeaconMesh->SetStaticMesh(SphereMesh.Object);
+	BeaconMesh->SetMaterial(0, ShapeMat.Object);
+	BeaconMesh->SetRelativeScale3D(FVector(0.09f));
+	BeaconMesh->SetRelativeLocation(AntennaTip);
+	BeaconMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	BeaconMesh->SetCastShadow(false);
 
-	Antenna = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Antenna"));
-	Antenna->SetupAttachment(Root);
-	Antenna->SetStaticMesh(CylinderMesh.Object);
-	Antenna->SetMaterial(0, ShapeMat.Object);
-	// Engine cylinder: 100 cm tall, 100 cm across, pivot in the middle.
-	Antenna->SetRelativeScale3D(FVector(0.04f, 0.04f, 3.2f));
-	Antenna->SetRelativeLocation(FVector(0.f, 0.f, Top + 160.f));
-	Antenna->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Antenna->SetCastShadow(false);
+	Beacon = CreateDefaultSubobject<UPointLightComponent>(TEXT("Beacon"));
+	Beacon->SetupAttachment(Root);
+	Beacon->SetRelativeLocation(AntennaTip + FVector(0.f, 0.f, 8.f));
+	Beacon->SetLightColor(BeaconRed);
+	Beacon->SetAttenuationRadius(700.f);
+	Beacon->SetCastShadows(false);
+	Beacon->MaxDrawDistance = 30000.f;
 
-	LampMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("LampMesh"));
-	LampMesh->SetupAttachment(Root);
-	LampMesh->SetStaticMesh(SphereMesh.Object);
-	LampMesh->SetMaterial(0, ShapeMat.Object);
-	LampMesh->SetRelativeScale3D(FVector(0.14f));
-	LampMesh->SetRelativeLocation(FVector(0.f, 0.f, Top + 10.f));
-	LampMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	LampMesh->SetCastShadow(false);
+	StatusMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("StatusMesh"));
+	StatusMesh->SetupAttachment(Root);
+	StatusMesh->SetStaticMesh(SphereMesh.Object);
+	StatusMesh->SetMaterial(0, ShapeMat.Object);
+	StatusMesh->SetRelativeScale3D(FVector(0.035f));
+	StatusMesh->SetRelativeLocation(FVector(38.f, 31.f, 128.f));
+	StatusMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	StatusMesh->SetCastShadow(false);
 
-	Lamp = CreateDefaultSubobject<UPointLightComponent>(TEXT("Lamp"));
-	Lamp->SetupAttachment(Root);
-	Lamp->SetRelativeLocation(FVector(0.f, 0.f, Top + 25.f));
-	Lamp->SetIntensity(1500.f);
-	Lamp->SetAttenuationRadius(450.f);
-	Lamp->SetCastShadows(false);
-	Lamp->MaxDrawDistance = 8000.f;
+	DialLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("DialLight"));
+	DialLight->SetupAttachment(Root);
+	DialLight->SetRelativeLocation(DialPoint);
+	DialLight->SetAttenuationRadius(160.f);
+	DialLight->SetCastShadows(false);
+	DialLight->MaxDrawDistance = 5000.f;
+
+	// Stencilled label on the white plate: the network's name and the post's place.
+	Label = CreateDefaultSubobject<UTextRenderComponent>(TEXT("Label"));
+	Label->SetupAttachment(Root);
+	Label->SetRelativeLocation(LabelPoint);
+	Label->SetHorizontalAlignment(EHTA_Center);
+	Label->SetVerticalAlignment(EVRTA_TextCenter);
+	Label->SetWorldSize(5.5f);
+	Label->SetTextRenderColor(FColor(28, 30, 34));
+	Label->SetText(FText::FromString(TEXT("KYSTRADIO")));
+	Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Label->SetCastShadow(false);
 }
 
 void AFNRadioTransmitter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -85,21 +111,56 @@ void AFNRadioTransmitter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AFNRadioTransmitter, AnchorIndex);
 	DOREPLIFETIME(AFNRadioTransmitter, NextReadyServerTime);
+	DOREPLIFETIME(AFNRadioTransmitter, RecentTransmissions);
 }
 
 void AFNRadioTransmitter::BeginPlay()
 {
 	Super::BeginPlay();
+	UpdateLabel();
 	if (GetNetMode() == NM_DedicatedServer)
 	{
 		SetActorTickEnabled(false);
 		return;
 	}
-	LampMID = LampMesh->CreateDynamicMaterialInstance(0);
-	if (UMaterialInstanceDynamic* AntMID = Antenna->CreateDynamicMaterialInstance(0))
+	BeaconMID = BeaconMesh->CreateDynamicMaterialInstance(0);
+	StatusMID = StatusMesh->CreateDynamicMaterialInstance(0);
+	if (!bCustomMesh)
 	{
-		AntMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.05f, 0.05f, 0.05f));
+		// Fallback prop is a different shape: keep the lights near its top.
+		BeaconMesh->SetRelativeLocation(FVector(0.f, 0.f, 330.f));
+		Beacon->SetRelativeLocation(FVector(0.f, 0.f, 340.f));
 	}
+	// Faint static hum near the set: you hear a transmitter before you see it (and hear someone using it).
+	if (USoundBase* S = LoadObject<USoundBase>(nullptr, TEXT("/Game/FallNight/Audio/Radio/A_FN_Radio_Static_Loop.A_FN_Radio_Static_Loop"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		Hum = UGameplayStatics::SpawnSoundAttached(S, Body, NAME_None, FacePoint, EAttachLocation::KeepRelativeOffset, false,
+			0.35f * FNAudio::Vol(EFNVolume::Effects), 1.f, 0.f, FNAudio::Attenuation(FNAudio::ERange::Footstep), nullptr, false);
+	}
+}
+
+void AFNRadioTransmitter::OnRep_Anchor()
+{
+	UpdateLabel();
+}
+
+void AFNRadioTransmitter::UpdateLabel()
+{
+	const FNRadio::FAnchorDef* A = FNRadio::GetAnchor(AnchorIndex);
+	const FNRadio::FPlaceDef* P = A ? FNRadio::GetPlace(A->Place) : nullptr;
+	// In-world signage is Norwegian on a Norwegian island, whatever the HUD language.
+	Label->SetText(FText::FromString(P ? FString::Printf(TEXT("KYSTRADIO · %s"), P->ShortNo) : TEXT("KYSTRADIO")));
+}
+
+int32 AFNRadioTransmitter::GetHeat(float ServerNow) const
+{
+	const float Window = GetDefault<AFNRadioTransmitter>()->HeatWindowSeconds;
+	int32 N = 0;
+	for (float T : RecentTransmissions)
+	{
+		N += ServerNow - T <= Window ? 1 : 0;
+	}
+	return N;
 }
 
 FString AFNRadioTransmitter::GetDisplayName() const
@@ -111,7 +172,7 @@ FString AFNRadioTransmitter::GetDisplayName() const
 
 FVector AFNRadioTransmitter::GetInteractLocation() const
 {
-	return GetActorLocation() + FVector(0.f, 0.f, 90.f);
+	return GetActorTransform().TransformPosition(FacePoint);
 }
 
 void AFNRadioTransmitter::ResetForMatch()
@@ -151,32 +212,54 @@ void AFNRadioTransmitter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	BlinkTime += DeltaSeconds;
-	const AFNGameState* GS = GetWorld() ? GetWorld()->GetGameState<AFNGameState>() : nullptr;
+	const UWorld* World = GetWorld();
+	const AFNGameState* GS = World ? World->GetGameState<AFNGameState>() : nullptr;
 	const bool bLive = GS && GS->Phase == EFNMatchPhase::InProgress;
 	const float Now = GS ? GS->GetServerWorldTimeSeconds() : 0.f;
+	const bool bSending = World && World->GetTimeSeconds() < TransmitFlashUntil;
 
-	FLinearColor Col = LampIdle;
-	float Level = 0.25f;   // dim amber outside a match: the network is "asleep"
-	if (GetWorld() && GetWorld()->GetTimeSeconds() < TransmitFlashUntil)
+	// Beacon: slow aviation blink while the network is live, dark otherwise; fast strobe while transmitting.
+	float B = 0.f;
+	if (bSending)
 	{
-		// Transmitting: fast white flicker.
-		Col = LampSend;
-		Level = FMath::Frac(BlinkTime * 7.f) < 0.5f ? 1.f : 0.15f;
-	}
-	else if (bLive && IsReady(Now))
-	{
-		Col = LampReady;
-		Level = 0.75f + 0.25f * FMath::Sin(BlinkTime * 2.f);
+		B = FMath::Frac(BlinkTime * 6.f) < 0.5f ? 1.f : 0.f;
 	}
 	else if (bLive)
 	{
-		Col = LampBusy;
-		Level = FMath::Frac(BlinkTime * 0.8f) < 0.5f ? 1.f : 0.1f;
+		const float Ph = FMath::Frac(BlinkTime * 0.6f);
+		B = Ph < 0.18f ? 1.f : FMath::Max(0.f, 1.f - (Ph - 0.18f) * 6.f) * 0.4f;
 	}
-	Lamp->SetLightColor(Col);
-	Lamp->SetIntensity(1800.f * Level);
-	if (LampMID)
+	Beacon->SetIntensity(4000.f * B);
+	if (BeaconMID)
 	{
-		LampMID->SetVectorParameterValue(TEXT("Color"), Col * FMath::Max(Level, 0.08f));
+		BeaconMID->SetVectorParameterValue(TEXT("Color"), BeaconRed * FMath::Max(B * 3.f, 0.06f));
+	}
+
+	FLinearColor Col = StatusBusy;
+	float L = 0.08f;
+	if (bSending)
+	{
+		Col = StatusSend;
+		L = FMath::Frac(BlinkTime * 9.f) < 0.5f ? 1.f : 0.2f;
+	}
+	else if (bLive && IsReady(Now))
+	{
+		Col = StatusReady;
+		L = 0.8f + 0.2f * FMath::Sin(BlinkTime * 2.f);
+	}
+	else if (bLive)
+	{
+		Col = StatusBusy;
+		L = FMath::Frac(BlinkTime * 0.8f) < 0.5f ? 1.f : 0.25f;
+	}
+	DialLight->SetLightColor(Col);
+	DialLight->SetIntensity(220.f * L);
+	if (StatusMID)
+	{
+		StatusMID->SetVectorParameterValue(TEXT("Color"), Col * FMath::Max(L * 2.f, 0.05f));
+	}
+	if (Hum)
+	{
+		Hum->SetVolumeMultiplier((bSending ? 1.f : 0.35f) * FNAudio::Vol(EFNVolume::Effects));
 	}
 }

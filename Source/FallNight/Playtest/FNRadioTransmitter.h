@@ -11,6 +11,8 @@
 class UStaticMeshComponent;
 class UPointLightComponent;
 class UMaterialInstanceDynamic;
+class UTextRenderComponent;
+class UAudioComponent;
 
 UCLASS(Config=Game)
 class FALLNIGHT_API AFNRadioTransmitter : public AActor
@@ -45,14 +47,18 @@ public:
 	UPROPERTY(Config) float UseRange = 450.f;
 
 	/** Index into FNRadio's anchor table. */
-	UPROPERTY(Replicated) uint8 AnchorIndex = 0;
+	UPROPERTY(ReplicatedUsing=OnRep_Anchor) uint8 AnchorIndex = 0;
 	/** Server time when this transmitter is ready again. */
 	UPROPERTY(Replicated) float NextReadyServerTime = 0.f;
+	/** Server times of recent transmissions from here (signal heat). Public information: everyone sees the traces. */
+	UPROPERTY(Replicated) TArray<float> RecentTransmissions;
 
 	bool IsReady(float ServerNow) const { return ServerNow >= NextReadyServerTime; }
-	/** Panel title, e.g. "SENDER · LIGHTHOUSE". */
+	/** Transmissions from here within the heat window (the next one is traced more precisely). */
+	int32 GetHeat(float ServerNow) const;
+	/** Panel title, e.g. "TRANSMITTER · LIGHTHOUSE". */
 	FString GetDisplayName() const;
-	/** Point where players look and the interact distance is measured from. */
+	/** Point where players look at and the use distance is measured from (the radio face). */
 	FVector GetInteractLocation() const;
 
 	// ---- Server ----
@@ -68,16 +74,23 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	UFUNCTION() void OnRep_Anchor();
+	void UpdateLabel();
 
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> Root;
-	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Cabinet;
-	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Antenna;
-	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> LampMesh;
-	UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> Lamp;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> LampMID;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Body;
+	/** Aviation-style red beacon on the antenna tip: makes transmitters findable across the island during a match. */
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> BeaconMesh;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> Beacon;
+	/** Status light behind the dial window: green ready, amber recharging, white flicker while transmitting. */
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> DialLight;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> StatusMesh;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UTextRenderComponent> Label;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> BeaconMID;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> StatusMID;
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Hum;
 
-	/** Server: times of recent transmissions from here (signal heat). */
-	TArray<float> RecentTransmissions;
 	float BlinkTime = 0.f;
 	float TransmitFlashUntil = 0.f;
+	bool bCustomMesh = false;
 };

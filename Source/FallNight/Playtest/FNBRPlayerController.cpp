@@ -1596,3 +1596,81 @@ void AFNBRPlayerController::FNRadioDump()
 		UE_LOG(LogTemp, Display, TEXT("FNRadioDump   transmitter %u at %s ready %s"), It->AnchorIndex, *It->GetActorLocation().ToCompactString(), It->IsReady(Now) ? TEXT("yes") : TEXT("no"));
 	}
 }
+
+void AFNBRPlayerController::FNRadioShots()
+{
+#if !UE_BUILD_SHIPPING
+	RadioShotStep = 0;
+	GetWorldTimerManager().SetTimer(RadioShotTimer, this, &AFNBRPlayerController::RadioShotTick, 2.5f, true, 4.f);
+#endif
+}
+
+void AFNBRPlayerController::RadioShot(const FString& Name)
+{
+	const FString Path = FPaths::ProjectSavedDir() / TEXT("RadioShots") / (Name + TEXT(".png"));
+	FScreenshotRequest::RequestScreenshot(Path, true, false);
+	UE_LOG(LogTemp, Display, TEXT("FNRadioShots: %s"), *Path);
+}
+
+void AFNBRPlayerController::RadioShotTick()
+{
+	const AFNGameState* GS = GetWorld()->GetGameState<AFNGameState>();
+	const int32 S = RadioShotStep++;
+	auto Lang = [](int32 L) { if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("fn.Language"))) V->Set(L); };
+	if (S == 0)
+	{
+		Lang(0);
+		FNStart();
+		return;
+	}
+	if (!GS || GS->Phase != EFNMatchPhase::InProgress)
+	{
+		if (S > 20)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("FNRadioShots: match did not start"));
+			GetWorldTimerManager().ClearTimer(RadioShotTimer);
+		}
+		return;
+	}
+	// Steps relative to the match start.
+	static int32 Base = -1;
+	if (Base < 0) { Base = S; }
+	const int32 K = S - Base;
+	AFNRadioTransmitter* T0 = nullptr;
+	for (TActorIterator<AFNRadioTransmitter> It(GetWorld()); It; ++It) { if (It->AnchorIndex == 0) T0 = *It; }
+	if (K >= 0 && K < 10)
+	{
+		// Two steps per transmitter: go there, then shoot it (the prompt needs a focus update first).
+		const int32 Idx = K / 2;
+		if (K % 2 == 0) { FNDebugGoRadio(Idx); }
+		else { RadioShot(FString::Printf(TEXT("world_%d"), Idx)); }
+		return;
+	}
+	switch (K)
+	{
+	case 10: FNDebugGoRadio(0); break;
+	case 11: if (T0) OpenRadioPanel(T0); break;
+	case 12: RadioShot(TEXT("panel_en")); break;
+	case 13: if (RadioWidget) RequestRadioTransmit(2, 1); break;
+	case 14: RadioShot(TEXT("banner_en")); break;
+	case 15: bBigMapOpen = true; break;
+	case 16: RadioShot(TEXT("map_en")); break;
+	case 17: bBigMapOpen = false; Lang(1); if (T0) OpenRadioPanel(T0); break;
+	case 18: RadioShot(TEXT("panel_no")); break;
+	case 19: if (RadioWidget) RequestRadioTransmit(0, 2); break;   // refused: player cooldown
+	case 20: RadioShot(TEXT("panel_no_refused")); break;
+	case 21: CloseRadioPanel(); break;
+	case 22:
+		// Step back 25 m and look at the transmitter: is it findable (beacon, silhouette)?
+		if (APawn* P = GetPawn(); P && T0)
+		{
+			const FVector Back = T0->GetActorLocation() + T0->GetActorForwardVector() * 2500.f + FVector(0, 0, 300.f);
+			P->SetActorLocation(Back, false, nullptr, ETeleportType::TeleportPhysics);
+			SetControlRotation(FRotator(-6.f, (T0->GetActorLocation() - Back).Rotation().Yaw, 0.f));
+		}
+		break;
+	case 23: RadioShot(TEXT("world_far")); break;
+	case 24: Lang(0); UE_LOG(LogTemp, Display, TEXT("FNRadioShots: DONE")); GetWorldTimerManager().ClearTimer(RadioShotTimer); break;
+	default: break;
+	}
+}
