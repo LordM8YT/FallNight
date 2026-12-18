@@ -129,6 +129,11 @@ namespace
 	FString Pct(float V) { return FString::Printf(TEXT("%d%%"), FMath::RoundToInt(V * 100.f)); }
 }
 
+UFont* FNGetBarlowFont()
+{
+	return BarlowFont();
+}
+
 // ---------------------------------------------------------------- controls
 
 void UFNMenuButton::Init(TFunction<void()> InOnPress)
@@ -987,8 +992,8 @@ void UFNMainMenuWidget::BuildMenu()
 				};
 				if (UVerticalBoxSlot* VS = Cast<UVerticalBoxSlot>(MsgCol->GetSlots().Last())) { VS->SetPadding(FMargin(0, 8, 0, 0)); }
 			}
+			// Shown once, in this box (it used to be repeated in the status line under PLAY, on top of "More ways to play").
 			Place(MsgCol, FVector2D(0.5f, 0.f), FVector2D(0.f, 0.f), FVector2D(70.f, 60.f));
-			SetStatus(Msg);
 		}
 	}
 }

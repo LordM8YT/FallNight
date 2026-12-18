@@ -1,4 +1,6 @@
 #include "FNHudWidget.h"
+#include "FNMenuWidgets.h"
+#include "Engine/Font.h"
 #include "FNRadio.h"
 #include "FNRadioTransmitter.h"
 
@@ -64,6 +66,17 @@ namespace
 
 FSlateFontInfo UFNHudWidget::Font(int32 Size, bool bBold, bool bDisplay) const
 {
+	// Display text (MATCH OVER, LOBBY, the countdown, ELIMINATED) uses the menus' Barlow Condensed, so the HUD
+	// and the menus read as one game; Orbitron only when the Barlow files are missing.
+	if (bDisplay)
+	{
+		if (UFont* B = FNGetBarlowFont())
+		{
+			FSlateFontInfo Info(B, FMath::RoundToInt(Size * 1.2f), bBold ? FName(TEXT("Bold")) : FName(TEXT("SemiBold")));
+			Info.LetterSpacing = 40;
+			return Info;
+		}
+	}
 	UObject* F = bDisplay && OrbitronFont ? OrbitronFont.Get() : NotoFont.Get();
 	if (!F)
 	{
@@ -1277,13 +1290,14 @@ void UFNHudWidget::PaintReticle(const FGeometry& G, FSlateWindowElementList& Out
 		return;
 	}
 	const FVector2f C(G.GetLocalSize() * .5f);
-	const float Gap = 5.f + Char->GetCurrentSpread() * 11.f, Len = 9.f;
+	const float Gap = 5.f + Char->GetCurrentSpread() * 11.f, Len = 11.f;
 	const bool bShotgun = Char->Inventory->GetActiveWeaponId() == TEXT("Shotgun");
-	const FLinearColor Shadow(0, 0, 0, .55f), Col(1, 1, 1, .92f);
+	// Thicker lines with a dark outline, so the reticle reads on white walls and in shadow alike.
+	const FLinearColor Shadow(0, 0, 0, .7f), Col(1, 1, 1, .95f);
 	auto Seg = [&](FVector2f A, FVector2f B)
 	{
-		Lines(G, Out, Layer + 2, { A + FVector2f(1, 1), B + FVector2f(1, 1) }, Shadow, 3.f);
-		Lines(G, Out, Layer + 3, { A, B }, Col, 2.f);
+		Lines(G, Out, Layer + 2, { A, B }, Shadow, 5.f);
+		Lines(G, Out, Layer + 3, { A, B }, Col, 2.5f);
 	};
 	if (bShotgun)
 	{
@@ -1307,7 +1321,8 @@ void UFNHudWidget::PaintReticle(const FGeometry& G, FSlateWindowElementList& Out
 			Seg(C + FVector2f(0, -Gap - Len), C + FVector2f(0, -Gap));
 		}
 	}
-	Lines(G, Out, Layer + 3, { C + FVector2f(-1, 0), C + FVector2f(1, 0) }, Col, 2.f);
+	Lines(G, Out, Layer + 2, { C + FVector2f(-2, 0), C + FVector2f(2, 0) }, Shadow, 5.f);
+	Lines(G, Out, Layer + 3, { C + FVector2f(-1.2f, 0), C + FVector2f(1.2f, 0) }, Col, 2.5f);
 	// Hit marker (white, orange on headshot) and a bigger red one on a kill.
 	const float Age = GetWorld()->GetTimeSeconds() - PC->LastHitTime;
 	const bool bKill = PC->bLastHitKill;

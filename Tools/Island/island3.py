@@ -157,7 +157,8 @@ def building(name, W, D, floors, col, roof, industrial=False):
             L = math.dist(a, b)
             m.wall(a, b, FL[-1] + 1.0, zk, T, col, [(L / 2 - .6, 1.2, FL[-1] + 1.1, FL[-1] + 1.7)], trim="WHITE")
         ridge = gable_roof(m, X0, X1, Y0, Y1, zk, rcol, col)
-        m.cyl((X0 + 2.0, Y1 - 1.6), .35, FL[-1], ridge + .4, "BRICK", n=8)                                   # chimney
+        # Chimney just off the ridge (at the eave it stuck out metres above the roof like a pole).
+        m.box(np.array((.35, Y1 - 2.2, FL[-1])), np.array((1.05, Y1 - 1.5, ridge + .8)), "DK")
     else:
         for k in range(3):
             m.cyl((X0 + 3 + k * 3.0, Y1 - 2.0), .5, FL[-1], FL[-1] + 1.2, "ST", n=8)

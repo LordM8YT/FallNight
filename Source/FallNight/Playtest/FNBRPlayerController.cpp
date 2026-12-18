@@ -2,6 +2,7 @@
 #include "FNBuildings.h"
 #include "FNLootChest.h"
 #include "FNRadio.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "FNRadioTransmitter.h"
 #include "FNRadioWidget.h"
 
@@ -1121,6 +1122,9 @@ void AFNBRPlayerController::TickStairTest(float DeltaTime)
 			FVector::Dist2D(P->GetActorLocation(), R.End), StairTime);
 		if (!bReached)
 		{
+			const ACharacter* Ch = Cast<ACharacter>(P);
+			StairLog += FString::Printf(TEXT("     state: lobby=%d ignoreMove=%d mode=%d pawn=%s\n"), LobbyWidget ? 1 : 0, IsMoveInputIgnored() ? 1 : 0,
+				Ch ? (int32)Ch->GetCharacterMovement()->MovementMode.GetValue() : -1, *P->GetName());
 			FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("StairFail") / FString::Printf(TEXT("%03d.png"), StairIndex), false, false);
 		}
 		++StairIndex;

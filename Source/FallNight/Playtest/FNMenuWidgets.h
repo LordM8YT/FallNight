@@ -17,6 +17,9 @@ class UEditableTextBox;
 class UPanelWidget;
 class UWidget;
 
+/** Barlow Condensed (the menus' display face), shared with the HUD so every screen uses one type family. nullptr when the TTFs are missing. */
+FALLNIGHT_API class UFont* FNGetBarlowFont();
+
 /** Button with a native callback, hover/click sounds and a label that changes colour on hover. */
 UCLASS()
 class FALLNIGHT_API UFNMenuButton : public UButton
