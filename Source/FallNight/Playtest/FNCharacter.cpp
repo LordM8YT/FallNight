@@ -110,6 +110,24 @@ AFNCharacter::AFNCharacter(const FObjectInitializer& ObjectInitializer)
 	{
 		GetMesh()->SetAnimInstanceClass(SoldierAnim.Class);
 	}
+	// Sky drop canopy (Synty Battle Royale pack). Hidden until a drop starts.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> ParachuteMeshAsset(TEXT("/Game/Pakker/Polygon_BattleRoyale/Meshes/Props/SM_Prop_Parachute_01.SM_Prop_Parachute_01"));
+	Parachute = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Parachute"));
+	Parachute->SetupAttachment(RootComponent);
+	Parachute->SetStaticMesh(ParachuteMeshAsset.Object);
+	Parachute->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Parachute->SetGenerateOverlapEvents(false);
+	Parachute->SetVisibility(false);
+	Parachute->SetCastShadow(true);
+	Parachute->SetRelativeLocation(FVector(0.f, 0.f, 230.f));
+	if (ParachuteMeshAsset.Object)
+	{
+		// Scale the canopy to about 5.5 m across, whatever the source size.
+		const FBox B = ParachuteMeshAsset.Object->GetBoundingBox();
+		const float Width = FMath::Max(1.f, FMath::Max(B.GetSize().X, B.GetSize().Y));
+		ParachuteBaseScale = 480.f / Width;
+		Parachute->SetRelativeLocation(FVector(0.f, 0.f, -60.f - B.Min.Z * ParachuteBaseScale));   // harness at the shoulders
+	}
 	static ConstructorHelpers::FObjectFinder<UInputAction> JumpIA(TEXT("/Game/UE_Maler/Input/Actions/IA_Jump.IA_Jump"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> MoveIA(TEXT("/Game/UE_Maler/Input/Actions/IA_Move.IA_Move"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> LookIA(TEXT("/Game/UE_Maler/Input/Actions/IA_Look.IA_Look"));
@@ -526,6 +544,7 @@ void AFNCharacter::OnCrouchPressed()
 void AFNCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateParachute(DeltaSeconds);
 
 	if (HasAuthority())
 	{
@@ -1670,4 +1689,31 @@ void AFNCharacter::UpdateWeaponTilt(float DeltaSeconds)
 	// Rotate about the grip (weapon space): v -> P + Q (v - P).
 	const FTransform Local(Q, HipTiltPivot - Q.RotateVector(HipTiltPivot));
 	WeaponMesh->SetRelativeTransform(Local * GetRightGrip(ShownWeaponId));
+}
+
+void AFNCharacter::UpdateParachute(float DeltaSeconds)
+{
+	if (!Parachute || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	// Opens over ~0.6 s when the drop starts, collapses quickly on landing, sways a little in between.
+	const float Target = bDeploying && !IsDead() ? 1.f : 0.f;
+	ParachuteAlpha = FMath::FInterpConstantTo(ParachuteAlpha, Target, DeltaSeconds, Target > 0.f ? 1.7f : 3.f);
+	const bool bShow = ParachuteAlpha > 0.01f;
+	if (Parachute->IsVisible() != bShow)
+	{
+		Parachute->SetVisibility(bShow);
+	}
+	if (!bShow)
+	{
+		return;
+	}
+	const float Open = FMath::InterpEaseOut(0.f, 1.f, ParachuteAlpha, 2.f);
+	Parachute->SetRelativeScale3D(FVector(ParachuteBaseScale * (0.35f + 0.65f * Open), ParachuteBaseScale * (0.35f + 0.65f * Open), ParachuteBaseScale * Open));
+	const float T = GetWorld()->GetTimeSeconds();
+	const FVector V = GetVelocity();
+	// Bank into turns (from the horizontal velocity relative to facing) plus a slow sway.
+	const float Side = FVector::DotProduct(V.GetSafeNormal2D(), GetActorRightVector());
+	Parachute->SetRelativeRotation(FRotator(3.f * FMath::Sin(T * 0.9f), 0.f, 4.f * FMath::Sin(T * 1.3f) + 12.f * Side));
 }

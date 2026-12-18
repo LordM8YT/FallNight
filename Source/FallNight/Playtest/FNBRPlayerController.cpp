@@ -1931,3 +1931,25 @@ void AFNBRPlayerController::FNShot(const FString& Name)
 	FScreenshotRequest::RequestScreenshot(Path, false, false);
 	UE_LOG(LogTemp, Display, TEXT("FNShot: %s"), *Path);
 }
+
+void AFNBRPlayerController::FNDropShots()
+{
+#if !UE_BUILD_SHIPPING
+	DropStep = 0;
+	GetWorldTimerManager().SetTimer(DropTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		const int32 S = DropStep++;
+		const AFNGameState* GS = GetWorld()->GetGameState<AFNGameState>();
+		if (S == 0) { FNStart(); return; }
+		if (!GS || GS->Phase != EFNMatchPhase::InProgress) { if (S > 20) GetWorldTimerManager().ClearTimer(DropTimer); return; }
+		static int32 Shot = 0;
+		FNShot(FString::Printf(TEXT("drop_%02d"), Shot++));
+		const AFNCharacter* C = Cast<AFNCharacter>(GetPawn());
+		if (Shot > 14 || (C && !C->bDeploying && Shot > 3))
+		{
+			UE_LOG(LogTemp, Display, TEXT("FNDropShots: DONE"));
+			GetWorldTimerManager().ClearTimer(DropTimer);
+		}
+	}), 2.f, true, 5.f);
+#endif
+}

@@ -202,6 +202,10 @@ public:
 	/** Test: free camera inside the Nth generated house, looking at the stairs (screenshot with FNShot). */
 	UFUNCTION(Exec) void FNHouseCam(int32 Nth = 0, int32 Floor = 0);
 	UFUNCTION(Exec) void FNShot(const FString& Name);
+	/** Test: start a match (sky drop on) and screenshot the drop every 2 s into Saved/MapShots/drop_N. */
+	UFUNCTION(Exec) void FNDropShots();
+	FTimerHandle DropTimer;
+	int32 DropStep = 0;
 	TArray<FFlyStop> MapStops;
 	int32 MapStep = 0;
 	FTimerHandle MapTimer;
