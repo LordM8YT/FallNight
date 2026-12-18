@@ -155,7 +155,7 @@ def building(name, W, D, floors, col, roof, industrial=False):
         T = .3
         for (a, b) in (((X0, Y0), (X1, Y0)), ((X0, Y1), (X1, Y1)), ((X0, Y0), (X0, Y1)), ((X1, Y0), (X1, Y1))):
             L = math.dist(a, b)
-            m.wall(a, b, FL[-1] + 1.0, zk, T, col, [(L / 2 - .6, 1.2, FL[-1] + 1.1, FL[-1] + 1.7)], trim="WHITE")
+            m.wall(a, b, FL[-1] + 1.0, zk, T, col, [(L / 2 - .6, 1.2, .1, .7)], trim="WHITE")   # hole heights are relative to the wall base
         ridge = gable_roof(m, X0, X1, Y0, Y1, zk, rcol, col)
         # Chimney just off the ridge (at the eave it stuck out metres above the roof like a pole).
         m.box(np.array((.35, Y1 - 2.2, FL[-1])), np.array((1.05, Y1 - 1.5, ridge + .8)), "DK")
