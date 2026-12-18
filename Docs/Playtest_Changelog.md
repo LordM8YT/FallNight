@@ -1,5 +1,14 @@
 # FallNight playtest – endringslogg
 
+## feature/last-transmission (17.–18.12.2026, ikke flettet eller lastet opp ennå)
+
+- **The Last Transmission:** radiosendere på fem steder, falske og ekte radiomeldinger, peiling på kartet, alt validert på serveren. Se `Docs/The_Last_Transmission.md`.
+- **Kartet:** 22 hustyper bygget om til norske trehus med saltak, loft, hvite hjørnebord og vinduskarmer (husene hadde mistet Synty-materialet og var grå). Trapper i tre med opptrinn og gelender. Trappetest 54/54.
+- **Lys E** (ettermiddag, sol −24°, 4600 K) i stedet for den mørke solnedgangen.
+- **Betongplassene** ved Havna, Tankanlegget og Masta har runde kanter. **Havet** har bølger og skum langs kysten.
+- **Fikset:** krasj når «Varm opp» lukket en lobbyskjerm som ikke var åpen.
+- **Testverktøy:** `FNRadioShots`, `FNAuditShots`, `FNMapShots`, `FNLook`.
+
 Steg 2–5, 15.–16.11.2026. Blackridge (`Content/Maps/BR`) er ikke rørt. Ingenting er slettet; backuper ligger i `Saved/Backup_20261115_steg2` og `Saved/Backup_20261116_kart_v1`.
 
 ## Kode (C++, `Source/FallNight/Playtest/`)
