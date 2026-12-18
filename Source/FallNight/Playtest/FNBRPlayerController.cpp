@@ -1944,6 +1944,14 @@ void AFNBRPlayerController::FNDropShots()
 		if (!GS || GS->Phase != EFNMatchPhase::InProgress) { if (S > 20) GetWorldTimerManager().ClearTimer(DropTimer); return; }
 		static int32 Shot = 0;
 		FNShot(FString::Printf(TEXT("drop_%02d"), Shot++));
+		// From shot 3 on, alternate a side view close to the player to check how the canopy hangs.
+		if (APawn* Me = GetPawn(); Me && Shot >= 3)
+		{
+			if (!FlyCamera) { FlyCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity); }
+			const FVector Eye = Me->GetActorLocation() + Me->GetActorRightVector() * 650.f + FVector(0, 0, 150.f) - Me->GetActorForwardVector() * 150.f;
+			FlyCamera->SetActorLocationAndRotation(Eye, (Me->GetActorLocation() + FVector(0, 0, 200.f) - Eye).Rotation());
+			if (Shot % 2) { SetViewTarget(FlyCamera); } else { SetViewTarget(Me); }
+		}
 		const AFNCharacter* C = Cast<AFNCharacter>(GetPawn());
 		if (Shot > 14 || (C && !C->bDeploying && Shot > 3))
 		{

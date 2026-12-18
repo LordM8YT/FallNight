@@ -112,21 +112,29 @@ AFNCharacter::AFNCharacter(const FObjectInitializer& ObjectInitializer)
 	}
 	// Sky drop canopy (Synty Battle Royale pack). Hidden until a drop starts.
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> ParachuteMeshAsset(TEXT("/Game/Pakker/Polygon_BattleRoyale/Meshes/Props/SM_Prop_Parachute_01.SM_Prop_Parachute_01"));
+	// The canopy hangs from a pivot at the harness (chest height), so opening and swaying happen around the
+	// player instead of squashing the mesh around its own origin.
+	ParachuteRoot = CreateDefaultSubobject<USceneComponent>(TEXT("ParachuteRoot"));
+	ParachuteRoot->SetupAttachment(RootComponent);
+	ParachuteRoot->SetRelativeLocation(FVector(0.f, 0.f, 35.f));
 	Parachute = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Parachute"));
-	Parachute->SetupAttachment(RootComponent);
+	Parachute->SetupAttachment(ParachuteRoot);
 	Parachute->SetStaticMesh(ParachuteMeshAsset.Object);
 	Parachute->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Parachute->SetGenerateOverlapEvents(false);
 	Parachute->SetVisibility(false);
 	Parachute->SetCastShadow(true);
-	Parachute->SetRelativeLocation(FVector(0.f, 0.f, 230.f));
 	if (ParachuteMeshAsset.Object)
 	{
-		// Scale the canopy to about 5.5 m across, whatever the source size.
+		// About 4.8 m across; the lowest point of the rigging (where the cords meet) sits on the harness pivot.
 		const FBox B = ParachuteMeshAsset.Object->GetBoundingBox();
 		const float Width = FMath::Max(1.f, FMath::Max(B.GetSize().X, B.GetSize().Y));
 		ParachuteBaseScale = 480.f / Width;
-		Parachute->SetRelativeLocation(FVector(0.f, 0.f, -60.f - B.Min.Z * ParachuteBaseScale));   // harness at the shoulders
+		Parachute->SetRelativeScale3D(FVector(ParachuteBaseScale));
+		// The Synty canopy's span runs along its X; turn it 90 degrees so the span goes across the player's shoulders.
+		const FRotator Turn(0.f, -90.f, 0.f);   // open cells (leading edge) face forward
+		Parachute->SetRelativeRotation(Turn);
+		Parachute->SetRelativeLocation(Turn.RotateVector(FVector(-B.GetCenter().X, -B.GetCenter().Y, -B.Min.Z) * ParachuteBaseScale));
 	}
 	static ConstructorHelpers::FObjectFinder<UInputAction> JumpIA(TEXT("/Game/UE_Maler/Input/Actions/IA_Jump.IA_Jump"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> MoveIA(TEXT("/Game/UE_Maler/Input/Actions/IA_Move.IA_Move"));
@@ -1693,7 +1701,7 @@ void AFNCharacter::UpdateWeaponTilt(float DeltaSeconds)
 
 void AFNCharacter::UpdateParachute(float DeltaSeconds)
 {
-	if (!Parachute || GetNetMode() == NM_DedicatedServer)
+	if (!Parachute || !ParachuteRoot || GetNetMode() == NM_DedicatedServer)
 	{
 		return;
 	}
@@ -1709,11 +1717,11 @@ void AFNCharacter::UpdateParachute(float DeltaSeconds)
 	{
 		return;
 	}
+	// Grows out of a pack on the back (uniform scale about the harness), then sways and banks into turns.
 	const float Open = FMath::InterpEaseOut(0.f, 1.f, ParachuteAlpha, 2.f);
-	Parachute->SetRelativeScale3D(FVector(ParachuteBaseScale * (0.35f + 0.65f * Open), ParachuteBaseScale * (0.35f + 0.65f * Open), ParachuteBaseScale * Open));
+	ParachuteRoot->SetRelativeScale3D(FVector(FMath::Lerp(0.08f, 1.f, Open)));
 	const float T = GetWorld()->GetTimeSeconds();
 	const FVector V = GetVelocity();
-	// Bank into turns (from the horizontal velocity relative to facing) plus a slow sway.
 	const float Side = FVector::DotProduct(V.GetSafeNormal2D(), GetActorRightVector());
-	Parachute->SetRelativeRotation(FRotator(3.f * FMath::Sin(T * 0.9f), 0.f, 4.f * FMath::Sin(T * 1.3f) + 12.f * Side));
+	ParachuteRoot->SetRelativeRotation(FRotator(3.f * FMath::Sin(T * 0.9f), 0.f, 4.f * FMath::Sin(T * 1.3f) - 10.f * Side));
 }

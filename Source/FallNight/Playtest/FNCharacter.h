@@ -108,6 +108,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="FallNight|Camera") float DeployArmLength = 650.f;
 	UPROPERTY(EditDefaultsOnly, Category="FallNight|Deploy") float DeployAirControl = 1.f;
 	/** Synty parachute shown over the player during the sky drop (cosmetic, every machine). */
+	UPROPERTY(VisibleAnywhere, Category="FallNight|Deploy") TObjectPtr<USceneComponent> ParachuteRoot;
 	UPROPERTY(VisibleAnywhere, Category="FallNight|Deploy") TObjectPtr<UStaticMeshComponent> Parachute;
 	float ParachuteAlpha = 0.f;
 	float ParachuteBaseScale = 1.f;
